@@ -8,7 +8,7 @@ import {
 import { Button, ToggleButton } from '../../components/Button';
 import { Select, SelectItem } from '../../components/Select';
 import { StatusChip } from '../../components/StatusChip';
-import { importValueLabel, TARGET_DOMAIN_LABELS } from './importHelpers';
+import { filterVisibleImportFields, importValueLabel, TARGET_DOMAIN_LABELS, withUniqueKeys } from './importHelpers';
 import {
   computeReviewFilterCounts,
   countBulkActionChanges,
@@ -319,15 +319,7 @@ function ReviewTableRow({
   onToggleExpand,
   onActionChange,
 }: ReviewTableRowProps) {
-  const baseDiff = rec.fieldDiffs.find((f) => f.fieldKey === 'baseSizeValue');
-  const visibleFields = rec.fieldDiffs.filter(
-    (field) =>
-      (effectiveAction !== 'create_custom_field' || field.customField) &&
-      (field.fieldKey !== `size:${baseSizeCode}` ||
-        !baseDiff ||
-        field.provenance.sourceCellOrRange !== baseDiff.provenance.sourceCellOrRange ||
-        field.incomingNormalizedValue !== baseDiff.incomingNormalizedValue),
-  );
+  const visibleFields = filterVisibleImportFields(rec.fieldDiffs, effectiveAction, baseSizeCode);
 
   const rowTestId = isMultiSheet
     ? `reconciled-record-${sheetId}-${rec.recordIndex}`
@@ -415,14 +407,9 @@ function ReviewTableRow({
             <div className="flex flex-col gap-1 rounded-button bg-wash p-3 text-danger">
               <p className="text-compact font-semibold">Needs fixing</p>
               <ul className="list-disc space-y-1 pl-5 text-label">
-                {(() => {
-                  const seen = new Map<string, number>();
-                  return rec.validationErrors.map((msg) => {
-                    const n = seen.get(msg) ?? 0;
-                    seen.set(msg, n + 1);
-                    return <li key={n === 0 ? msg : `${msg}-${n}`}>{msg}</li>;
-                  });
-                })()}
+                {withUniqueKeys(rec.validationErrors, (msg) => msg).map(({ key, item: msg }) => (
+                  <li key={key}>{msg}</li>
+                ))}
               </ul>
             </div>
           )}
@@ -437,42 +424,31 @@ function ReviewTableRow({
                 Warnings
               </p>
               <ul className="list-disc space-y-1 pl-5 text-label text-text">
-                {(() => {
-                  const seen = new Map<string, number>();
-                  return rec.validationWarnings.map((msg) => {
-                    const n = seen.get(msg) ?? 0;
-                    seen.set(msg, n + 1);
-                    return <li key={n === 0 ? msg : `${msg}-${n}`}>{msg}</li>;
-                  });
-                })()}
+                {withUniqueKeys(rec.validationWarnings, (msg) => msg).map(({ key, item: msg }) => (
+                  <li key={key}>{msg}</li>
+                ))}
               </ul>
             </div>
           )}
 
           {visibleFields.length > 0 ? (
             <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {(() => {
-                const seen = new Map<string, number>();
-                return visibleFields.map((fd) => {
-                  const base = `${fd.fieldKey}-${fd.provenance.sourceCellOrRange}`;
-                  const n = seen.get(base) ?? 0;
-                  seen.set(base, n + 1);
-                  return (
-                    <div key={n === 0 ? base : `${base}-${n}`} className="rounded-button bg-raised p-3 text-label">
-                      <dt className="font-semibold text-text [overflow-wrap:anywhere]">{fd.fieldLabel}</dt>
-                      <dd className="text-muted [overflow-wrap:anywhere]">
-                        {String(importValueLabel(fd.fieldKey, fd.existingValue))} →{' '}
-                        <strong className="text-text">
-                          {String(importValueLabel(fd.fieldKey, fd.incomingNormalizedValue))}
-                        </strong>
-                        {fd.invalidatesPriorVerification && (
-                          <span className="block text-meta text-danger">Needs a new check</span>
-                        )}
-                      </dd>
-                    </div>
-                  );
-                });
-              })()}
+              {withUniqueKeys(visibleFields, (fd) => `${fd.fieldKey}-${fd.provenance.sourceCellOrRange}`).map(
+                ({ key, item: fd }) => (
+                  <div key={key} className="rounded-button bg-raised p-3 text-label">
+                    <dt className="font-semibold text-text [overflow-wrap:anywhere]">{fd.fieldLabel}</dt>
+                    <dd className="text-muted [overflow-wrap:anywhere]">
+                      {String(importValueLabel(fd.fieldKey, fd.existingValue))} →{' '}
+                      <strong className="text-text">
+                        {String(importValueLabel(fd.fieldKey, fd.incomingNormalizedValue))}
+                      </strong>
+                      {fd.invalidatesPriorVerification && (
+                        <span className="block text-meta text-danger">Needs a new check</span>
+                      )}
+                    </dd>
+                  </div>
+                ),
+              )}
             </dl>
           ) : (
             rec.validationErrors.length === 0 &&

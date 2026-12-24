@@ -19,13 +19,18 @@ import {
   proposeColumnMappings,
 } from '../domain/importEngine';
 import { normalizeMeasurementNumberText, readMeasurementNumber } from '../domain/importMeasurementNumber';
-import { IMPORT_FORMAT_CAPABILITY_MATRIX, type ImportNumberStyle } from '../domain/importSchemas';
+import {
+  IMPORT_FORMAT_CAPABILITY_MATRIX,
+  type ImportNumberStyle,
+  type ReconciledFieldDiff,
+} from '../domain/importSchemas';
 import { recalculateAllProjectPoms } from '../domain/measurementEngine';
 import { applyTraceableNumberVerification, createUserTraceableNumber, type PointOfMeasure } from '../domain/schemas';
 import { getScanRecognitionAvailability } from '../server/scanRecognition';
 import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { backupRestoreService } from '../services/backupService';
+import { filterVisibleImportFields, withUniqueKeys } from '../ui/editor/import/importHelpers';
 import { must } from './testHelpers';
 
 test('Measurement input reads clear regional numbers and holds ambiguous separators', async () => {
@@ -1834,4 +1839,123 @@ test('Milestone 7 §8: Performance Benchmarks (500-Row CSV Parse + Reconciliatio
 
   assert.equal(parsedXlsx.sheets[0].rows.length, 300);
   assert.ok(elapsedXlsxMs < 2000, `Expected 300-row XLSX parse in < 2000ms, took ${elapsedXlsxMs.toFixed(1)}ms`);
+});
+
+test('Import preview helpers deduplicate repeated keys and filter visible fields consistently', () => {
+  assert.deepEqual(
+    withUniqueKeys(['Missing unit', 'Invalid value', 'Missing unit', 'Missing unit'], (msg) => msg),
+    [
+      { key: 'Missing unit', item: 'Missing unit' },
+      { key: 'Invalid value', item: 'Invalid value' },
+      { key: 'Missing unit-1', item: 'Missing unit' },
+      { key: 'Missing unit-2', item: 'Missing unit' },
+    ],
+  );
+
+  const makeDiff = (overrides: Partial<ReconciledFieldDiff>): ReconciledFieldDiff => ({
+    fieldKey: 'name',
+    fieldLabel: 'Name',
+    existingValue: null,
+    incomingRawValue: '50',
+    incomingNormalizedValue: 50,
+    hasConflictWithExisting: false,
+    invalidatesPriorVerification: false,
+    provenance: {
+      sourceAssetId: 'ast_1',
+      fileName: 'spec.csv',
+      mimeFormat: 'text/csv',
+      fileSha256Hex: '1234567890abcdef',
+      importedBy: 'user_test',
+      importedAt: '2026-01-01T00:00:00.000Z',
+      importOperationId: 'job_1',
+      sourceWorksheet: 'Sheet 1',
+      sourceCellOrRange: 'C2',
+      originalExtractedValue: '50',
+      normalizedValue: 50,
+      userVerificationDecision: 'user_confirmed_mapping',
+    },
+    ...overrides,
+  });
+
+  const baseSizeDiff = makeDiff({
+    fieldKey: 'baseSizeValue',
+    fieldLabel: 'Base size (M)',
+    incomingNormalizedValue: 50,
+  });
+  const duplicateBaseSizeColumn = makeDiff({
+    fieldKey: 'size:M',
+    fieldLabel: 'Size M',
+    incomingNormalizedValue: 50,
+  });
+  const differentCellBaseSizeColumn = makeDiff({
+    fieldKey: 'size:M',
+    fieldLabel: 'Size M (alt)',
+    incomingNormalizedValue: 50,
+    provenance: {
+      ...baseSizeDiff.provenance,
+      sourceCellOrRange: 'D2',
+    },
+  });
+  const differentValueBaseSizeColumn = makeDiff({
+    fieldKey: 'size:M',
+    fieldLabel: 'Size M (override)',
+    incomingNormalizedValue: 51,
+  });
+  const otherSizeColumn = makeDiff({
+    fieldKey: 'size:L',
+    fieldLabel: 'Size L',
+    incomingNormalizedValue: 52,
+    provenance: {
+      ...baseSizeDiff.provenance,
+      sourceCellOrRange: 'E2',
+    },
+  });
+  const customFieldDiff = makeDiff({
+    fieldKey: 'custom:mill_note',
+    fieldLabel: 'Mill note',
+    incomingRawValue: 'Pre-wash',
+    incomingNormalizedValue: 'Pre-wash',
+    customField: { id: 'cf_mill_note', label: 'Mill note' },
+    provenance: {
+      ...baseSizeDiff.provenance,
+      sourceCellOrRange: 'F2',
+    },
+  });
+
+  const diffs = [
+    baseSizeDiff,
+    duplicateBaseSizeColumn,
+    differentCellBaseSizeColumn,
+    differentValueBaseSizeColumn,
+    otherSizeColumn,
+    customFieldDiff,
+  ];
+
+  // Standard action drops only the exact duplicate size:M matching baseSizeValue's cell and value.
+  assert.deepEqual(
+    filterVisibleImportFields(diffs, 'add_new', 'M').map((diff) => diff.fieldLabel),
+    ['Base size (M)', 'Size M (alt)', 'Size M (override)', 'Size L', 'Mill note'],
+  );
+
+  // Without a baseSizeCode, no size column is deduplicated.
+  assert.deepEqual(
+    filterVisibleImportFields([baseSizeDiff, duplicateBaseSizeColumn], 'update_existing').map(
+      (diff) => diff.fieldLabel,
+    ),
+    ['Base size (M)', 'Size M'],
+  );
+
+  // Without a baseSizeValue diff, the base size column stays visible.
+  assert.deepEqual(
+    filterVisibleImportFields([duplicateBaseSizeColumn, otherSizeColumn], 'add_new', 'M').map(
+      (diff) => diff.fieldLabel,
+    ),
+    ['Size M', 'Size L'],
+  );
+
+  // create_custom_field action shows only custom fields.
+  assert.deepEqual(
+    filterVisibleImportFields(diffs, 'create_custom_field', 'M').map((diff) => diff.fieldKey),
+    ['custom:mill_note'],
+  );
 });

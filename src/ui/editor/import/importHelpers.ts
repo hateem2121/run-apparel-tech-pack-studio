@@ -1,9 +1,11 @@
 import {
   type ColumnMappingRule,
   type ColumnMappingTargetField,
+  type ImportRowActionDecision,
   type ImportTargetDomain,
   MAX_IMPORT_FILE_BYTES,
   type ParsedImportDocument,
+  type ReconciledFieldDiff,
 } from '../../../domain/importSchemas';
 import { BOM_COMPONENT_CATEGORY_LABELS, BomComponentCategorySchema } from '../../../domain/schemas';
 import { IMPORT_FLOW } from '../../copy/terms';
@@ -62,6 +64,36 @@ export function importValueLabel(field: string, value: string | number | null): 
     if (parsed.success) return BOM_COMPONENT_CATEGORY_LABELS[parsed.data];
   }
   return value ?? '—';
+}
+
+export function withUniqueKeys<T>(
+  items: readonly T[],
+  getBaseKey: (item: T) => string,
+): Array<{ key: string; item: T }> {
+  const seen = new Map<string, number>();
+  return items.map((item) => {
+    const base = getBaseKey(item);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return { key: count === 0 ? base : `${base}-${count}`, item };
+  });
+}
+
+export function filterVisibleImportFields(
+  fieldDiffs: readonly ReconciledFieldDiff[],
+  effectiveAction: ImportRowActionDecision,
+  baseSizeCode?: string,
+): ReconciledFieldDiff[] {
+  const baseDiff = fieldDiffs.find((field) => field.fieldKey === 'baseSizeValue');
+  const baseSizeFieldKey = baseSizeCode !== undefined ? `size:${baseSizeCode}` : undefined;
+  return fieldDiffs.filter(
+    (field) =>
+      (effectiveAction !== 'create_custom_field' || Boolean(field.customField)) &&
+      (field.fieldKey !== baseSizeFieldKey ||
+        !baseDiff ||
+        field.provenance.sourceCellOrRange !== baseDiff.provenance.sourceCellOrRange ||
+        field.incomingNormalizedValue !== baseDiff.incomingNormalizedValue),
+  );
 }
 
 export const TARGET_DOMAIN_LABELS: Record<ImportTargetDomain, string> = {

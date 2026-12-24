@@ -16,6 +16,7 @@ import {
   type ImportTargetDomain,
   importRowChangesCheckedValues,
   type ParsedImportDocument,
+  type ReconciledImportRecord,
   type SavedMappingProfile,
 } from '../../../domain/importSchemas';
 import type {
@@ -48,6 +49,7 @@ import {
   TARGET_DOMAIN_LABELS,
   TARGET_FIELD_OPTIONS_BY_DOMAIN,
   validateImportFileSize,
+  withUniqueKeys,
 } from './importHelpers';
 import {
   applyBulkActionToSheetOverrides,
@@ -89,6 +91,17 @@ type BatchSheetState = {
   recognized: boolean;
   mapping: ImportMappingConfiguration;
 };
+
+function PreviewMessageList({ messages, className }: { messages: readonly string[]; className: string }) {
+  if (messages.length === 0) return null;
+  return (
+    <ul className={className}>
+      {withUniqueKeys(messages, (message) => message).map(({ key, item }) => (
+        <li key={key}>{item}</li>
+      ))}
+    </ul>
+  );
+}
 
 /**
  * Bring in a file (Plan 3, Task 10): five calm steps on StepFlow inside a
@@ -723,64 +736,43 @@ function ImportSteps({
 
   const commitImport = async () => {
     if (!parsedDoc || loading || !hasRowsToApply) return;
-    if (isMultiSheetWorkbook) {
-      if (!batchPreviewPlan) return;
-      setLoading(true);
-      setErrorMessage(null);
-      setStatusMessage('Bringing all approved sheets into your pack…');
-      try {
-        const res = await techPackApiClient.commitBatchImportPlan(project.id, parsedDoc.importSessionId, {
-          batchPreviewPlanId: batchPreviewPlan.batchPreviewPlanId,
-          expectedProjectRevision: batchPreviewPlan.basedOnProjectRevision,
-          idempotencyKey: `idem_${batchPreviewPlan.batchPreviewPlanId}`,
-          userConfirmedCommit,
-          userConfirmedVerificationInvalidation,
-          rowActionOverridesBySheet: batchRowOverrides,
-        });
-        const committedSnapshot = buildCommittedSheetSummaries(
-          reviewSheets,
-          (sheetId, record) => batchRowOverrides[sheetId]?.[String(record.recordIndex)] ?? record.userSelectedAction,
-        );
-        setCommittedExtrasOnly(
-          readyRows.every(({ action }) => action === 'create_custom_field') &&
-            readyRows.some(({ record }) => canApplyImportRow(record, 'create_custom_field')),
-        );
-        setCommittedSheets(committedSnapshot);
-        setCommittedJob(res.importJob);
-        onProjectUpdated(res.project, res.revisions, res.validationReport);
-        setStatusMessage(null);
-      } catch (err) {
-        setStatusMessage(null);
-        if (err instanceof ApiRequestError && err.code === 'CONFLICT') {
-          clearPreview();
-          setStepKey('match');
-          setErrorMessage('The pack changed while you were checking. Click Next to check the latest changes.');
-        } else {
-          setErrorMessage(err instanceof Error ? err.message : String(err));
+    const commitTarget = isMultiSheetWorkbook
+      ? batchPreviewPlan && {
+          statusMessage: 'Bringing all approved sheets into your pack…',
+          run: () =>
+            techPackApiClient.commitBatchImportPlan(project.id, parsedDoc.importSessionId, {
+              batchPreviewPlanId: batchPreviewPlan.batchPreviewPlanId,
+              expectedProjectRevision: batchPreviewPlan.basedOnProjectRevision,
+              idempotencyKey: `idem_${batchPreviewPlan.batchPreviewPlanId}`,
+              userConfirmedCommit,
+              userConfirmedVerificationInvalidation,
+              rowActionOverridesBySheet: batchRowOverrides,
+            }),
+          resolveAction: (sheetId: string, record: ReconciledImportRecord) =>
+            batchRowOverrides[sheetId]?.[String(record.recordIndex)] ?? record.userSelectedAction,
         }
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
+      : previewPlan && {
+          statusMessage: 'Bringing rows into your pack…',
+          run: () =>
+            techPackApiClient.commitImportPlan(project.id, parsedDoc.importSessionId, {
+              previewPlanId: previewPlan.previewPlanId,
+              expectedProjectRevision: previewPlan.basedOnProjectRevision,
+              idempotencyKey: `idem_${previewPlan.previewPlanId}`,
+              userConfirmedCommit,
+              userConfirmedVerificationInvalidation,
+              rowActionOverrides: rowOverrides,
+            }),
+          resolveAction: (_sheetId: string, record: ReconciledImportRecord) =>
+            rowOverrides[String(record.recordIndex)] ?? record.userSelectedAction,
+        };
+    if (!commitTarget) return;
 
-    if (!previewPlan) return;
     setLoading(true);
     setErrorMessage(null);
-    setStatusMessage('Bringing rows into your pack…');
+    setStatusMessage(commitTarget.statusMessage);
     try {
-      const res = await techPackApiClient.commitImportPlan(project.id, parsedDoc.importSessionId, {
-        previewPlanId: previewPlan.previewPlanId,
-        expectedProjectRevision: previewPlan.basedOnProjectRevision,
-        idempotencyKey: `idem_${previewPlan.previewPlanId}`,
-        userConfirmedCommit,
-        userConfirmedVerificationInvalidation,
-        rowActionOverrides: rowOverrides,
-      });
-      const committedSnapshot = buildCommittedSheetSummaries(
-        reviewSheets,
-        (_sheetId, record) => rowOverrides[String(record.recordIndex)] ?? record.userSelectedAction,
-      );
+      const res = await commitTarget.run();
+      const committedSnapshot = buildCommittedSheetSummaries(reviewSheets, commitTarget.resolveAction);
       setCommittedExtrasOnly(
         readyRows.every(({ action }) => action === 'create_custom_field') &&
           readyRows.some(({ record }) => canApplyImportRow(record, 'create_custom_field')),
@@ -1519,16 +1511,7 @@ function ImportSteps({
           {activeBlockingErrors.length > 0 && (
             <div role="alert" className="flex flex-col gap-2 rounded-card bg-wash p-4 text-danger">
               <p className="text-label font-bold">Fix these before bringing rows in</p>
-              <ul className="list-disc space-y-1 pl-5 text-label">
-                {(() => {
-                  const seen = new Map<string, number>();
-                  return activeBlockingErrors.map((err) => {
-                    const n = seen.get(err) ?? 0;
-                    seen.set(err, n + 1);
-                    return <li key={n === 0 ? err : `${err}-${n}`}>{err}</li>;
-                  });
-                })()}
-              </ul>
+              <PreviewMessageList messages={activeBlockingErrors} className="list-disc space-y-1 pl-5 text-label" />
             </div>
           )}
 
