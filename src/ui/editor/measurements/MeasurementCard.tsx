@@ -60,6 +60,7 @@ export function MeasurementCard({
   const even = hasEvenAllowedDifference(pom);
   const allowNegative = pom.allowNegativeValues === true;
   const filled = isMeasurementFilled(pom);
+  const isLinkedToLibrary = Boolean(pom.libraryItemId) && pom.syncMode !== 'detached';
 
   const setHeadingNode = (node: HTMLHeadingElement | null) => {
     localHeadingRef.current = node;
@@ -186,7 +187,7 @@ export function MeasurementCard({
           <Button size="small" variant="quiet" onPress={() => setEditingMeta((v) => !v)}>
             {editingMeta ? 'Done editing details' : 'Edit name & guide'}
           </Button>
-          {onSaveToLibrary && (
+          {onSaveToLibrary && !isLinkedToLibrary && (
             <Button
               size="small"
               variant="quiet"
@@ -198,7 +199,7 @@ export function MeasurementCard({
               {savingToLibrary ? 'Saving…' : 'Save to library'}
             </Button>
           )}
-          {pom.libraryItemId && pom.syncMode !== 'detached' && onDetachFromLibrary && (
+          {isLinkedToLibrary && onDetachFromLibrary && (
             <Button
               size="small"
               variant="quiet"

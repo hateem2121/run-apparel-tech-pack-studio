@@ -32,8 +32,8 @@ export function LibrarySearchToolbar({
   onCreate,
 }: LibrarySearchToolbarProps) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-[200px] flex-1">
+    <div className="flex flex-col gap-3">
+      <div className="w-full">
         <SearchField
           label={searchLabel}
           hideLabel
@@ -43,7 +43,7 @@ export function LibrarySearchToolbar({
           inputTestId={searchInputTestId}
         />
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button size="small" variant="quiet" onPress={onToggleShowArchived}>
           {showArchived ? 'Hide archived' : 'Show archived'}
         </Button>

@@ -7,11 +7,19 @@ import { LibraryWhereUsedHeading } from './LibraryDrawerShell';
 type LibraryWhereUsedPanelProps = {
   whereUsed: LibraryWhereUsedEntry[];
   propagating: boolean;
-  onPropagate: () => void;
+  onPropagate: (eligibleDraftCount: number) => void;
   itemLabelPrefix: 'Item' | 'Row';
   panelTestId: string;
   propagateButtonTestId: string;
+  isReadOnly?: boolean;
+  emptyMessage?: string;
+  formatStatusLabel?: (entry: LibraryWhereUsedEntry) => string;
 };
+
+function defaultFormatStatusLabel(entry: LibraryWhereUsedEntry): string {
+  if (entry.syncMode === 'detached') return 'Detached (skipped)';
+  return entry.isDraftEligible ? `Draft (${entry.lifecycleState})` : `${entry.lifecycleState} (protected)`;
+}
 
 export function LibraryWhereUsedPanel({
   whereUsed,
@@ -20,6 +28,9 @@ export function LibraryWhereUsedPanel({
   itemLabelPrefix,
   panelTestId,
   propagateButtonTestId,
+  isReadOnly = false,
+  emptyMessage = 'Not linked to any tech packs yet.',
+  formatStatusLabel = defaultFormatStatusLabel,
 }: LibraryWhereUsedPanelProps) {
   const eligibleDraftEntries = whereUsed.filter((entry) => entry.isDraftEligible);
   const nonDraftOrDetachedEntries = whereUsed.filter((entry) => !entry.isDraftEligible);
@@ -36,13 +47,13 @@ export function LibraryWhereUsedPanel({
               : ''}
           </p>
         </div>
-        {eligibleDraftEntries.length > 0 && (
+        {!isReadOnly && eligibleDraftEntries.length > 0 && (
           <Button
             size="small"
             variant="primary"
             isDisabled={propagating}
             data-testid={propagateButtonTestId}
-            onPress={onPropagate}
+            onPress={() => onPropagate(eligibleDraftEntries.length)}
           >
             <RefreshCw aria-hidden className="size-4" />
             {propagating
@@ -53,7 +64,7 @@ export function LibraryWhereUsedPanel({
       </div>
 
       {whereUsed.length === 0 ? (
-        <p className="text-compact text-muted">Not linked to any tech packs yet.</p>
+        <p className="text-compact text-muted">{emptyMessage}</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {whereUsed.map((entry) => (
@@ -69,13 +80,7 @@ export function LibraryWhereUsedPanel({
                   {itemLabelPrefix} {entry.projectItemCode || entry.projectItemId} · linked v{entry.linkedVersion}
                 </span>
               </div>
-              <StatusChip tone={entry.isDraftEligible ? 'done' : 'todo'}>
-                {entry.syncMode === 'detached'
-                  ? 'Detached (skipped)'
-                  : entry.isDraftEligible
-                    ? `Draft (${entry.lifecycleState})`
-                    : `${entry.lifecycleState} (protected)`}
-              </StatusChip>
+              <StatusChip tone={entry.isDraftEligible ? 'done' : 'todo'}>{formatStatusLabel(entry)}</StatusChip>
             </li>
           ))}
         </ul>
