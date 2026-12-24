@@ -275,7 +275,8 @@ test('bulk actions drawer applies shared tolerances and grading step in one undo
   }));
   await openExpertMeasurements(page, id);
 
-  await page.getByRole('button', { name: 'Bulk check' }).click();
+  await page.getByTestId('measurement-table').getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Bulk check' }).click();
   const bulk = page.getByRole('dialog', { name: 'Bulk check measurements' });
   await expect(bulk).toBeVisible();
   await bulk.getByLabel(/Select all/).click();
@@ -306,16 +307,19 @@ test('row actions duplicate active row and reorder rows up and down', async ({ p
   const firstRowHeader = table.locator('tbody tr').nth(0).locator('th[scope="row"]');
   await expect(firstRowHeader).toContainText('POM_001');
 
-  await table.getByRole('button', { name: 'Duplicate row' }).click();
+  await table.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Duplicate row' }).click();
   await expect(table.locator('tbody tr')).toHaveCount(4);
   const dupHeader = table.locator('tbody tr').nth(1).locator('th[scope="row"]');
   await expect(dupHeader).toContainText('POM-04');
   await expect(dupHeader).not.toContainText('Pin (');
 
-  await table.getByRole('button', { name: 'Move up' }).click();
+  await table.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Move up' }).click();
   await expect(table.locator('tbody tr').nth(0).locator('th[scope="row"]')).toContainText('POM-04');
 
-  await table.getByRole('button', { name: 'Move down' }).click();
+  await table.getByRole('button', { name: 'Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Move down' }).click();
   await expect(table.locator('tbody tr').nth(1).locator('th[scope="row"]')).toContainText('POM-04');
 });
 
@@ -355,27 +359,66 @@ test('at 1280x800 all default size columns fit without clipping and diagram draw
   await openExpertMeasurements(page);
 
   const table = page.getByTestId('measurement-table');
+  const toolbar = table.getByTestId('measurement-table-toolbar');
   // Diagram drawer is closed by default below 2xl
   await expect(page.getByTestId('measurement-diagram-panel')).toHaveCount(0);
-  await expect(table.getByRole('button', { name: 'Show diagram' })).toBeVisible();
+  const showDiagramBtn = table.getByRole('button', { name: 'Show diagram' });
+  await expect(showDiagramBtn).toBeVisible();
+
+  // Single-row desktop toolbar at 1280x800
+  const toolbarMetrics = await toolbar.evaluate((el) => {
+    const controls = [el.querySelector('input[type="search"]'), ...el.querySelectorAll('button')].filter(
+      (node): node is HTMLElement => {
+        if (!node) return false;
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      },
+    );
+    return {
+      toolbarWidth: Math.round(el.getBoundingClientRect().width),
+      items: controls.map((c) => ({
+        text: c.tagName === 'INPUT' ? 'Search' : (c.textContent?.trim() ?? ''),
+        top: Math.round(c.getBoundingClientRect().top),
+        width: Math.round(c.getBoundingClientRect().width),
+      })),
+    };
+  });
+  const toolbarItemTops = toolbarMetrics.items.map((item) => item.top);
+  expect(toolbarItemTops.length).toBeGreaterThanOrEqual(5);
+  expect(
+    Math.max(...toolbarItemTops) - Math.min(...toolbarItemTops),
+    JSON.stringify(toolbarMetrics),
+  ).toBeLessThanOrEqual(8);
+
+  // SearchField uses pr-4 when empty (no placeholder clipping) and pr-12 when text is typed
+  const searchInput = toolbar.getByRole('searchbox', { name: 'Search measurements' });
+  expect(await searchInput.evaluate((el) => getComputedStyle(el).paddingRight)).toBe('16px');
+  await searchInput.fill('Chest');
+  expect(await searchInput.evaluate((el) => getComputedStyle(el).paddingRight)).toBe('48px');
+  await toolbar.getByRole('button', { name: 'Clear search' }).click();
+  await expect(searchInput).toHaveValue('');
+  expect(await searchInput.evaluate((el) => getComputedStyle(el).paddingRight)).toBe('16px');
 
   // All default columns fit without horizontal scrolling or header clipping
   const region = table.locator('[data-scroll-region]');
-  const layoutCheck = await region.evaluate((el) => {
-    const regionRect = el.getBoundingClientRect();
-    const headers = [...el.querySelectorAll('thead th')].map((th) => {
-      const r = th.getBoundingClientRect();
+  const checkTableLayout = () =>
+    region.evaluate((el) => {
+      const regionRect = el.getBoundingClientRect();
+      const headers = [...el.querySelectorAll('thead th')].map((th) => {
+        const r = th.getBoundingClientRect();
+        return {
+          text: th.textContent?.trim() ?? '',
+          clipped: th.scrollWidth > th.clientWidth + 1,
+          withinRegion: r.left >= regionRect.left - 1 && r.right <= regionRect.right + 1,
+        };
+      });
       return {
-        text: th.textContent?.trim() ?? '',
-        clipped: th.scrollWidth > th.clientWidth + 1,
-        withinRegion: r.left >= regionRect.left - 1 && r.right <= regionRect.right + 1,
+        scrolls: el.scrollWidth > el.clientWidth + 1,
+        headers,
       };
     });
-    return {
-      scrolls: el.scrollWidth > el.clientWidth + 1,
-      headers,
-    };
-  });
+
+  const layoutCheck = await checkTableLayout();
   expect(layoutCheck.scrolls).toBe(false);
   expect(layoutCheck.headers.map((h) => h.text)).toEqual(
     expect.arrayContaining(['Measurement', 'Step', 'Tol −', 'Tol +']),
@@ -385,11 +428,15 @@ test('at 1280x800 all default size columns fit without clipping and diagram draw
     expect(h.withinRegion, `header "${h.text}" should be visible without scrolling`).toBe(true);
   }
 
-  // Open diagram drawer, click an arrow to select another row, then close drawer
-  await table.getByRole('button', { name: 'Show diagram' }).click();
-  const diagram = page.getByTestId('measurement-diagram-panel');
+  // Open diagram sheet below 2xl: renders in right-edge Sheet without shrinking the table
+  await showDiagramBtn.click();
+  const sheet = page.getByRole('dialog', { name: 'Where to measure' });
+  await expect(sheet).toBeVisible();
+  const diagram = sheet.getByTestId('measurement-diagram-panel');
   await expect(diagram).toBeVisible();
-  await expect(table.getByRole('button', { name: 'Hide diagram' })).toBeVisible();
+
+  const layoutWhileOpen = await checkTableLayout();
+  expect(layoutWhileOpen.scrolls).toBe(false);
 
   // Click a non-active callout group on the SVG diagram to select that row
   const inactiveCallout = diagram.locator('svg g.cursor-pointer[opacity="0.32"]').first();
@@ -401,6 +448,35 @@ test('at 1280x800 all default size columns fit without clipping and diagram draw
     expect(selectedRowIndex).toBeGreaterThan(0);
   }
 
+  // Pressing Escape closes the sheet and restores focus to Show diagram
+  await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId('measurement-diagram-panel')).toHaveCount(0);
+  await expect(showDiagramBtn).toBeFocused();
+
+  // Clicking Close also dismisses the sheet cleanly
+  await showDiagramBtn.click();
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(showDiagramBtn).toBeFocused();
+
+  // At 2xl (1536px and wider), Show diagram uses the side-by-side split layout without a modal Sheet
+  await page.setViewportSize({ width: 1536, height: 900 });
+  await showDiagramBtn.click();
+  await expect(page.getByRole('dialog', { name: 'Where to measure' })).toHaveCount(0);
+  const inlineDiagram = table.getByTestId('measurement-diagram-panel');
+  await expect(inlineDiagram).toBeVisible();
+  await expect(table.getByRole('button', { name: 'Hide diagram' })).toBeVisible();
+  const [regionBox, diagramBox] = await Promise.all([region.boundingBox(), inlineDiagram.boundingBox()]);
+  expect(regionBox).toBeTruthy();
+  expect(diagramBox).toBeTruthy();
+  if (regionBox && diagramBox) {
+    expect(diagramBox.x).toBeGreaterThanOrEqual(regionBox.x + regionBox.width - 2);
+  }
+  const wideLayout = await checkTableLayout();
+  const baseHeader = wideLayout.headers.find((h) => h.text.startsWith('Base ('));
+  expect(baseHeader?.withinRegion).toBe(true);
   await table.getByRole('button', { name: 'Hide diagram' }).click();
   await expect(page.getByTestId('measurement-diagram-panel')).toHaveCount(0);
 });

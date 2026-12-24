@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import {
   Button as AriaButton,
   type ButtonProps as AriaButtonProps,
@@ -9,21 +10,22 @@ import {
 type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'link' | 'danger';
 
 export type ButtonProps = AriaButtonProps & {
+  ref?: Ref<HTMLButtonElement>;
   variant?: ButtonVariant;
-  /** "small" sets 15px text for bars like the header; both sizes stay 44px tall. */
-  size?: 'regular' | 'small';
+  /** "small" sets 15px text for bars like the header; "compact" sets 13px text for dense toolbars; all sizes stay 44px tall. */
+  size?: 'regular' | 'small' | 'compact';
   /** Sets `aria-expanded` for disclosure buttons toggling an adjacent region. */
   isExpanded?: boolean;
 };
 
 export type ToggleButtonProps = AriaToggleButtonProps & {
   variant?: ButtonVariant;
-  /** "small" sets 15px text for bars like the header; both sizes stay 44px tall. */
-  size?: 'regular' | 'small';
+  /** "small" sets 15px text for bars like the header; "compact" sets 13px text for dense toolbars; all sizes stay 44px tall. */
+  size?: 'regular' | 'small' | 'compact';
 };
 
 const BASE =
-  'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-button font-semibold ' +
+  'inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-button font-semibold ' +
   'outline-hidden transition-[background-color,opacity,transform] duration-(--ui) ease-ui ' +
   'data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus ' +
   'data-disabled:cursor-not-allowed data-disabled:opacity-50 ' +
@@ -31,8 +33,9 @@ const BASE =
   'motion-safe:data-pressed:scale-[0.96]';
 
 const SIZES = {
-  regular: 'px-5 text-body',
-  small: 'px-3 text-label',
+  regular: 'gap-2 px-5 text-body',
+  small: 'gap-2 px-3 text-label',
+  compact: 'gap-1.5 px-2.5 text-meta whitespace-nowrap',
 };
 
 const VARIANTS: Record<ButtonVariant, string> = {
