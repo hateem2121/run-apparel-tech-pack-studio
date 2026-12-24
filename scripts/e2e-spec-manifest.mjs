@@ -19,6 +19,7 @@ export const SERIAL_SPECS = Object.freeze([
   'e2e/measurements-simple.spec.ts',
   'e2e/new-pack.spec.ts',
   'e2e/speed.spec.ts',
+  'e2e/template-studio-a11y.spec.ts',
 ]);
 
 const SERIAL_SPEC_SET = new Set(SERIAL_SPECS);

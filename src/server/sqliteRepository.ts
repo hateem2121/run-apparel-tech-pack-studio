@@ -523,6 +523,11 @@ export class NotFoundError extends Error {
  * Operates through `ID1CompatibleSqlDriver` using asynchronous prepared statements (`await stmt.all()`,
  * `await stmt.first()`, `await stmt.run()`) and atomic batch transactions (`await driver.batch([...])`).
  */
+function resolveDefaultPdfExportRateLimit(): number {
+  const configured = Number.parseInt(process.env.PDF_EXPORT_RATE_LIMIT_MAX ?? '', 10);
+  return Number.isFinite(configured) && configured > 0 ? configured : 20;
+}
+
 export class SqliteTechPackStore
   implements
     IProjectRepository,
@@ -535,7 +540,7 @@ export class SqliteTechPackStore
   public readonly dbPath: string;
   public readonly appliedMigrations: string[];
   private readonly exportWindowBuckets = new AuthRateLimiter(
-    20,
+    resolveDefaultPdfExportRateLimit(),
     60_000,
     10_000,
     (retryAfter, maxExportsPerMinute) =>
@@ -5992,7 +5997,11 @@ export class SqliteTechPackStore
   // MILESTONE 8: FACTORY-GRADE PDF TECH-PACK PUBLISHING & AUDIT REPOSITORY
   // ============================================================================
 
-  private checkExportRateLimit(actorUserId: string, maxExportsPerMinute = 20, nowMs = Date.now()): void {
+  private checkExportRateLimit(
+    actorUserId: string,
+    maxExportsPerMinute = resolveDefaultPdfExportRateLimit(),
+    nowMs = Date.now(),
+  ): void {
     this.exportWindowBuckets.checkAndRecordAttempt(actorUserId, nowMs, maxExportsPerMinute);
   }
 

@@ -99,6 +99,7 @@ export default defineConfig({
         PORT: String(PORT),
         PUBLIC_APP_URL: BASE_URL,
         ALLOW_DEV_AUTH_FIXTURES: 'true',
+        PDF_EXPORT_RATE_LIMIT_MAX: '200',
         TECHPACK_DATA_DIR: process.env.STUDIO_E2E_DATA_DIR,
         TECHPACK_DISABLE_HMR: '1',
       },

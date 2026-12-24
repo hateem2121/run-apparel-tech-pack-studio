@@ -97,9 +97,11 @@ test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle 
     await frontTab.click();
     await expect(frontTab).toHaveAttribute('aria-selected', 'true');
 
-    // Branch a draft version so Save Draft, Submit for Admin Review, and Publish Version (Admin) are visible.
+    // Branch a draft version so Save Draft, Submit for Admin Review, and Publish Version (Admin) are visible,
+    // then republish in finally so shared built-in template catalog state stays published for customer specs.
     const branchBtn = page.getByTestId('btn-branch-new-draft-version');
-    if (await branchBtn.isVisible()) {
+    const branched = await branchBtn.isVisible();
+    if (branched) {
       const branchBox = await branchBtn.boundingBox();
       expect(branchBox?.height ?? 0).toBeGreaterThanOrEqual(44);
       await branchBtn.click();
@@ -109,32 +111,39 @@ test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle 
     const submitReviewBtn = page.getByTestId('btn-submit-template-review');
     const publishBtn = page.getByTestId('btn-admin-publish-template');
 
-    await expect(saveDraftBtn).toBeVisible();
-    await expect(submitReviewBtn).toBeVisible();
-    await expect(publishBtn).toBeVisible();
+    try {
+      await expect(saveDraftBtn).toBeVisible();
+      await expect(submitReviewBtn).toBeVisible();
+      await expect(publishBtn).toBeVisible();
 
-    for (const btn of [saveDraftBtn, submitReviewBtn, publishBtn]) {
-      const box = await btn.boundingBox();
-      expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-    }
-
-    for (const theme of ['light', 'dark', 'high-contrast'] as const) {
-      await setTheme(page, theme);
-      await waitForStillScreen(page);
-
-      if (process.env.CAPTURE_SCREENSHOTS === '1') {
-        await page.getByTestId('template-detail-inspector').screenshot({
-          path: `/tmp/template-studio-${theme}.png`,
-        });
+      for (const btn of [saveDraftBtn, submitReviewBtn, publishBtn]) {
+        const box = await btn.boundingBox();
+        expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
       }
 
-      const results = await new AxeBuilder({ page })
-        .include('[aria-label="Drawing view"]')
-        .include('[data-testid="template-governance-panel"]')
-        .withRules(['color-contrast'])
-        .analyze();
+      for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+        await setTheme(page, theme);
+        await waitForStillScreen(page);
 
-      expect(results.violations, `color-contrast violations in ${theme}`).toEqual([]);
+        if (process.env.CAPTURE_SCREENSHOTS === '1') {
+          await page.getByTestId('template-detail-inspector').screenshot({
+            path: `/tmp/template-studio-${theme}.png`,
+          });
+        }
+
+        const results = await new AxeBuilder({ page })
+          .include('[aria-label="Drawing view"]')
+          .include('[data-testid="template-governance-panel"]')
+          .withRules(['color-contrast'])
+          .analyze();
+
+        expect(results.violations, `color-contrast violations in ${theme}`).toEqual([]);
+      }
+    } finally {
+      if (branched && (await publishBtn.isVisible())) {
+        await publishBtn.click();
+        await expect(branchBtn).toBeVisible();
+      }
     }
   });
 
