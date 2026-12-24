@@ -194,6 +194,7 @@ export interface ProjectDetailRecord {
  */
 export interface IProjectRepository {
   listProjects(actor: ActorIdentity, filter?: ProjectListFilter): Promise<TechPackProject[]>;
+  listProjectSummaries(actor: ActorIdentity, filter?: ProjectListFilter): Promise<ProjectListEntry[]>;
   getProjectById(actor: ActorIdentity, projectId: string): Promise<TechPackProject>;
   getProjectDetail(actor: ActorIdentity, projectId: string): Promise<ProjectDetailRecord>;
   createProject(actor: ActorIdentity, input: CreateProjectInput): Promise<TechPackProject>;

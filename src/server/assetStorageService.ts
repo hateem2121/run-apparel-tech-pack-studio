@@ -27,6 +27,7 @@ import {
   type IR2CompatibleObjectStorageDriver,
   validateSafeStorageObjectKey,
 } from './cloudStorageAbstraction';
+import { serializeMaterializedProjectSummary } from './projectSummary';
 import { NotFoundError, type SqliteTechPackStore } from './sqliteRepository';
 import { sanitizeSvgWithXmlAllowlist } from './svgSanitizer';
 
@@ -667,9 +668,10 @@ export class ProjectAssetStorageService {
     try {
       const scrubbed = scrubDeletedAssetReferences(project, assetId, nowIso);
       if (scrubbed !== project) {
+        const scrubbedSummaryJson = serializeMaterializedProjectSummary(scrubbed);
         await this.driver
-          .prepare('UPDATE projects SET payload_json = ?, updated_at = ? WHERE id = ?')
-          .bind(JSON.stringify(scrubbed), nowIso, projectId)
+          .prepare('UPDATE projects SET payload_json = ?, updated_at = ?, summary_json = ? WHERE id = ?')
+          .bind(JSON.stringify(scrubbed), nowIso, scrubbedSummaryJson, projectId)
           .run();
         scrubbedProject = scrubbed;
         projectUpdatedAt = nowIso;
