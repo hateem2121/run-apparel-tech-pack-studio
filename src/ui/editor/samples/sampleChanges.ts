@@ -4,7 +4,6 @@ import {
   baseSizeCode,
   type CreateSampleRoundInput,
   createSampleRound,
-  evaluateSampleMeasurement,
   evaluateSampleMeasurementForSize,
   getSampleSizeMeasurement,
   isPendingSampleChangeForSize,
@@ -53,24 +52,6 @@ function formatDeviation(value: number | null, precision = 2): string {
   if (value > 0) return `+${text}`;
   if (value < 0) return `−${text}`;
   return text;
-}
-
-export function describeSampleMeasurement(measurement: SampleMeasurement, precision = 2): SampleMeasurementDescription {
-  const evaluation = evaluateSampleMeasurement(measurement);
-  const deviationText = formatDeviation(evaluation.deviation, precision);
-  const baseLabel = SAMPLE_STATUS_WORDS[evaluation.status];
-  const label =
-    evaluation.deviation !== null &&
-    (evaluation.status === 'over' || evaluation.status === 'under' || evaluation.status === 'within')
-      ? `${baseLabel} (${deviationText} ${measurement.unit})`
-      : baseLabel;
-  const tone =
-    evaluation.status === 'within'
-      ? 'ok'
-      : evaluation.status === 'over' || evaluation.status === 'under' || evaluation.status === 'no_tolerance'
-        ? 'warn'
-        : 'neutral';
-  return { status: evaluation.status, deviation: evaluation.deviation, deviationText, label, tone };
 }
 
 export function describeSampleMeasurementForSize(
