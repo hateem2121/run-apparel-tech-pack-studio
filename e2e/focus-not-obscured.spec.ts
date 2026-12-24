@@ -256,3 +256,151 @@ test('reduced-motion scroll-behavior remains auto while scroll-padding-top stays
   expect(styles.scrollBehavior).toBe('auto');
   expect(styles.scrollPaddingTop).toBeGreaterThanOrEqual(64);
 });
+
+test('at 820x900 MeasurementTable and SampleRoundCard keep focused cells 0px obscured behind wide sticky headers', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', '820x900 viewport check runs once under desktop project.');
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 820, height: 900 });
+
+  await signInAs(page, 'customer_alpha');
+  const res = await page.request.post('/api/v1/projects', {
+    headers: devHeaders('customer_alpha'),
+    data: {
+      styleCode: `OBS-${Date.now().toString(36).toUpperCase()}`,
+      styleName: 'Wide sticky header pack',
+      categoryId: 'hoodies_sweatshirts',
+    },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  const { project: created } = (await res.json()) as { project: TechPackProject };
+
+  // Give the first POM a long name so the sticky header expands to its max-w-72 (288px) cap.
+  const updated: TechPackProject = {
+    ...created,
+    lifecycleState: 'submitted',
+    pointsOfMeasure: created.pointsOfMeasure.map((pom, idx) =>
+      idx === 0
+        ? {
+            ...pom,
+            name: 'Centre Back Body Length Including Ribbed Waistband And Neck Tape Allowance',
+            baseSizeValue: { ...pom.baseSizeValue, value: 68 },
+            toleranceMinus: { ...pom.toleranceMinus, value: 0.5 },
+            tolerancePlus: { ...pom.tolerancePlus, value: 0.5 },
+          }
+        : pom,
+    ),
+  };
+  const put = await page.request.put(`/api/v1/projects/${created.id}`, {
+    headers: devHeaders('customer_alpha'),
+    data: { project: updated, expectedUpdatedAt: created.updatedAt },
+  });
+  expect(put.status(), await put.text()).toBe(200);
+  const sub = await page.request.post(`/api/v1/projects/${created.id}/submissions`, {
+    headers: devHeaders('customer_alpha'),
+    data: { customerNotes: 'Unlock samples for 820px test', confirmedByUser: true, includeSubmissionPdf: false },
+  });
+  expect(sub.status(), await sub.text()).toBe(201);
+
+  await openPack(page, created.id);
+  await goToStep(page, 'Measurements (POM)');
+  await setView(page, 'expert');
+  await page.getByTestId('measurement-table').waitFor();
+
+  const mRegion = page.getByTestId('measurement-table').locator('[data-scroll-region]');
+  await expect
+    .poll(async () =>
+      mRegion.evaluate((el) => {
+        const sticky = el.querySelector('th.sticky');
+        const stickyW = sticky ? sticky.getBoundingClientRect().width : 0;
+        const pad = parseFloat(getComputedStyle(el).scrollPaddingInlineStart);
+        return pad >= stickyW;
+      }),
+    )
+    .toBe(true);
+
+  const firstPomCode = created.pointsOfMeasure[0].pomCode;
+  await page.locator(`[data-cell="${firstPomCode}:toleranceMinus"]`).click();
+  await page.keyboard.press('End');
+
+  for (let step = 0; step < 10; step += 1) {
+    const info = await page.evaluate(() => {
+      const active = document.activeElement as HTMLElement | null;
+      if (active?.tagName !== 'TD') return null;
+      const stickyCol = active.closest('tr')?.querySelector('th[scope="row"]');
+      if (!stickyCol) return null;
+      const cellRect = active.getBoundingClientRect();
+      const stickyRect = stickyCol.getBoundingClientRect();
+      return {
+        cell: active.getAttribute('data-cell'),
+        cellLeft: cellRect.left,
+        stickyRight: stickyRect.right,
+        stickyWidth: stickyRect.width,
+      };
+    });
+    if (!info) break;
+    expect(info.stickyWidth).toBeLessThanOrEqual(290);
+    expect(info.cellLeft, `MeasurementTable cell ${info.cell} obscured at 820px`).toBeGreaterThanOrEqual(
+      info.stickyRight - 1,
+    );
+    await page.keyboard.press('ArrowLeft');
+  }
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.getByTestId('measurement-table').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/measurement-table-820px.png', fullPage: false });
+  }
+
+  // Now check SampleRoundCard multi-size matrix at 820x900
+  await setView(page, 'simple');
+  await goToStep(page, 'Samples and fit');
+  await page.getByRole('button', { name: 'Sample type' }).click();
+  await page.getByRole('option', { name: 'Size set' }).click();
+  await page.getByRole('button', { name: /Start round/ }).click();
+
+  const matrix = page.getByTestId('sample-matrix-table');
+  await expect(matrix).toBeVisible();
+  const sRegion = page.getByTestId('sample-matrix-container').locator('[data-scroll-region]');
+  await expect
+    .poll(async () =>
+      sRegion.evaluate((el) => {
+        const sticky = el.querySelector('th.sticky');
+        const stickyW = sticky ? sticky.getBoundingClientRect().width : 0;
+        const pad = parseFloat(getComputedStyle(el).scrollPaddingInlineStart);
+        return stickyW > 0 && stickyW <= 290 && pad >= stickyW;
+      }),
+    )
+    .toBe(true);
+
+  // Scroll horizontally all the way right, then focus the first size's Measured input and verify 0px obscuration.
+  await sRegion.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  const sizeCodes = created.sizeSystem.sizes.map((s) => s.code);
+  const firstMeasured = page.getByTestId(`matrix-measured-${firstPomCode}-${sizeCodes[0]}`);
+  await firstMeasured.focus();
+  await firstMeasured.evaluate((el) => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+
+  const sampleObs = await firstMeasured.evaluate((el) => {
+    const row = el.closest('tr');
+    const stickyCol = row?.querySelector('th[scope="row"]');
+    if (!stickyCol) throw new Error('Expected sticky row header in sample matrix');
+    const inputRect = el.getBoundingClientRect();
+    const stickyRect = stickyCol.getBoundingClientRect();
+    return {
+      inputLeft: inputRect.left,
+      stickyRight: stickyRect.right,
+      stickyWidth: stickyRect.width,
+    };
+  });
+  expect(sampleObs.stickyWidth).toBeLessThanOrEqual(290);
+  expect(sampleObs.inputLeft, 'SampleRoundCard focused input obscured at 820px').toBeGreaterThanOrEqual(
+    sampleObs.stickyRight - 1,
+  );
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await matrix.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: '/tmp/sample-matrix-820px.png', fullPage: false });
+  }
+});

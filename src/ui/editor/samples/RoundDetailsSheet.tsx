@@ -178,19 +178,21 @@ export function RoundDetailsSheet({
                       )}
                     </button>
                     {!isReadOnly && (
-                      <button
-                        type="button"
-                        onClick={() =>
+                      <Button
+                        variant="link"
+                        size="small"
+                        aria-label={`Remove Round ${round.roundNumber} photo ${idx + 1}`}
+                        onPress={() =>
                           onUpdate((cur) => ({
                             ...cur,
                             photoAssetIds: cur.photoAssetIds.filter((id) => id !== assetId),
                             photoAnnotations: setPhotoAnnotations(cur.photoAnnotations, assetId, []),
                           }))
                         }
-                        className="cursor-pointer text-micro font-semibold text-danger underline"
+                        className="text-danger"
                       >
                         Remove
-                      </button>
+                      </Button>
                     )}
                   </li>
                 );

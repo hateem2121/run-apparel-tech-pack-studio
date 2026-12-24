@@ -34,6 +34,7 @@ import type { ValidationFinding } from '../../../domain/validationEngine';
 import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { DeferredMenu } from '../../components/DeferredMenu';
+import { ScrollableRegion } from '../../components/ScrollableRegion';
 import { SearchField } from '../../components/SearchField';
 import { Sheet } from '../../components/Sheet';
 import { TERMS } from '../../copy/terms';
@@ -218,7 +219,7 @@ export function MeasurementTable({
     () => typeof window !== 'undefined' && window.matchMedia('(min-width: 1536px)').matches,
   );
   const [scrollShadows, setScrollShadows] = useState({ left: false, right: false });
-  const scrollRegionRef = useRef<HTMLDivElement | null>(null);
+  const scrollRegionRef = useRef<HTMLElement | null>(null);
   const diagramButtonRef = useRef<HTMLButtonElement | null>(null);
   const lastConsumedNonceRef = useRef<number | null>(null);
 
@@ -849,10 +850,12 @@ export function MeasurementTable({
 
   const tableContainer = (
     <div className="relative min-w-0 rounded-card">
-      <div
+      <ScrollableRegion
         ref={scrollRegionRef}
+        aria-label="Measurements table"
+        stickyStartSelector="th.sticky"
         onScroll={updateScrollShadows}
-        className="max-w-full overflow-x-auto rounded-card bg-surface scroll-ps-[var(--sticky-table-col)]"
+        className="max-w-full overflow-x-auto rounded-card bg-surface"
         data-scroll-region
       >
         <table
@@ -972,7 +975,7 @@ export function MeasurementTable({
                       aria-readonly={isReadOnly || locked !== null || undefined}
                       data-cell={`${pom.pomCode}:${columnKey(column)}`}
                       data-overridden={isOverridden ? 'true' : undefined}
-                      className={`h-14 whitespace-nowrap px-2 text-right font-mono tabular-nums outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
+                      className={`${isActive ? 'min-h-14 h-auto py-1' : 'h-14'} whitespace-nowrap px-2 text-right font-mono tabular-nums outline-hidden focus:outline-3 focus:outline-solid focus:-outline-offset-3 focus:outline-focus ${
                         locked ? 'text-muted' : ''
                       } ${column === 'base' ? 'min-w-[84px]' : 'min-w-[68px]'}`}
                       title={locked ?? (isOverridden ? 'Manual override for this size' : undefined)}
@@ -1006,32 +1009,28 @@ export function MeasurementTable({
                             <span>{shown(pom, column)}</span>
                           </span>
                           {isActive && !isReadOnly && isSizeCol && locked !== null && (
-                            <button
-                              type="button"
+                            <Button
+                              size="inline"
+                              variant="quiet"
                               aria-label={`Unlock ${pom.name} ${column.size} override`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleUnlockSizeOverride(pom, column.size);
-                              }}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-display text-micro font-semibold text-text bg-wash hover:bg-raised focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                              onPress={() => handleUnlockSizeOverride(pom, column.size)}
+                              className="bg-wash font-display data-hovered:bg-raised"
                             >
                               <LockOpen className="size-3" aria-hidden />
                               Unlock
-                            </button>
+                            </Button>
                           )}
                           {isActive && !isReadOnly && isSizeCol && isOverridden && (
-                            <button
-                              type="button"
+                            <Button
+                              size="inline"
+                              variant="quiet"
                               aria-label={`Revert ${pom.name} ${column.size} to grading rule`}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleRevertSizeOverride(pom, column.size);
-                              }}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-display text-micro font-semibold text-text bg-wash hover:bg-raised focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                              onPress={() => handleRevertSizeOverride(pom, column.size)}
+                              className="bg-wash font-display data-hovered:bg-raised"
                             >
                               <RotateCcw className="size-3" aria-hidden />
                               Revert
-                            </button>
+                            </Button>
                           )}
                         </div>
                       ) : (
@@ -1044,7 +1043,7 @@ export function MeasurementTable({
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollableRegion>
       {scrollShadows.left && (
         <div
           aria-hidden
