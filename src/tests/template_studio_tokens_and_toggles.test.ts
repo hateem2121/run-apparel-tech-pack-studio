@@ -121,6 +121,48 @@ test('TemplateLibraryStudio uses accessible Tabs for drawing views and shared Bu
   assert.match(source, /<Button[\s\S]*?variant="secondary"[\s\S]*?data-testid="btn-admin-publish-template"/);
 });
 
+test('ReviewDrawingOverlay renders on a #FAF9F6 paper mat with paper-safe dark ink overlays', () => {
+  const source = fs.readFileSync(path.resolve('src/ui/review/ReviewDrawingOverlay.tsx'), 'utf8');
+
+  // SVG canvas and backdrop rect stay on light paper with a semantic border in every theme.
+  assert.match(source, /data-testid="review-drawing-overlay-svg"\s+className="[^"]*border border-line bg-\[#FAF9F6\]"/);
+  assert.match(source, /<rect x=\{0\} y=\{0\} width=\{artWidth\} height=\{artHeight\} fill="#FAF9F6" \/>/);
+  assert.doesNotMatch(source, /fill="var\(--color-raised\)"/);
+
+  // Fallback vector stroke, callout leaders/labels, staff pin badge/halo, and reticle use paper-safe ink colors.
+  assert.match(source, /const stroke = obj\.strokeColor \|\| '#1D1F1A';/);
+  assert.match(source, /stroke="#57534E"/);
+  assert.match(source, /fill="#1D1F1A"\s+stroke="#FAF9F6"/);
+  assert.match(source, /fill="#FAF9F6"\s+pointerEvents="none"\s*>\s*R\{idx \+ 1\}/);
+  assert.match(source, /stroke="#3C4E00"/);
+  assert.match(source, /<circle r=\{3\.5\} fill="#3C4E00"/);
+
+  // Check contrast of paper-safe ink colors against #FAF9F6 paper mat.
+  assert.ok(contrastRatio('#1D1F1A', '#FAF9F6') >= 12, 'Primary dark ink on paper mat should exceed 12:1');
+  assert.ok(contrastRatio('#57534E', '#FAF9F6') >= 7, 'Callout leader ink on paper mat should exceed 7:1');
+  assert.ok(contrastRatio('#3C4E00', '#FAF9F6') >= 7, 'Reticle olive ink on paper mat should exceed 7:1');
+});
+
+test('TemplateLibraryStudio applies border-line, viewport-relative list sizing, bottom fade, and items-end governance grid', () => {
+  const source = fs.readFileSync(path.resolve('src/components/TemplateLibraryStudio.tsx'), 'utf8');
+
+  // Semantic border-line on header, loading states, unselected cards, and detail inspector; border-transparent on selected card.
+  assert.match(source, /rounded-panel border border-line bg-raised p-6/);
+  assert.match(source, /rounded-panel border border-line bg-raised p-8/);
+  assert.match(source, /border border-transparent bg-raised ring-2 ring-accent/);
+  assert.match(source, /border border-line bg-raised shadow-\[/);
+  assert.match(source, /space-y-7 rounded-panel border border-line bg-raised/);
+
+  // Catalog list uses viewport-relative height with bottom padding and a pointer-events-none gradient fade.
+  assert.doesNotMatch(source, /lg:max-h-\[860px\]/);
+  assert.match(source, /lg:max-h-\[calc\(100dvh-14rem\)\]/);
+  assert.match(source, /lg:pb-8/);
+  assert.match(source, /pointer-events-none[^"]*lg:bg-linear-to-t lg:from-bg lg:to-transparent/);
+
+  // 3-column governance form grid aligns inputs along one horizontal baseline.
+  assert.match(source, /className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3"/);
+});
+
 test('forced-colors tokens map --color-muted to CanvasText and reserve GrayText for disabled states', () => {
   const css = fs.readFileSync(path.resolve('src/ui/tokens.css'), 'utf8');
   const forcedColorsStart = css.indexOf('@media (forced-colors: active) {');

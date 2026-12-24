@@ -457,7 +457,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
         className={
           compact && selectedTemplateId
             ? 'hidden'
-            : 'rounded-panel bg-raised p-6 shadow-[0_1px_3px_rgb(29_31_26/0.04),0_6px_18px_rgb(29_31_26/0.03)] dark:bg-surface sm:p-7'
+            : 'rounded-panel border border-line bg-raised p-6 shadow-[0_1px_3px_rgb(29_31_26/0.04),0_6px_18px_rgb(29_31_26/0.03)] dark:bg-surface sm:p-7'
         }
       >
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -622,64 +622,66 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
         /* Main Split Workspace: Left Catalog List (5 cols) + Right Blueprint Inspector (7 cols) */
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           {/* Left Column: Template Cards List */}
-          <section
-            aria-label="Template results"
-            className={
-              compact && selectedTemplateId
-                ? 'hidden'
-                : 'space-y-3.5 lg:col-span-5 lg:max-h-[860px] lg:overflow-y-auto lg:p-1'
-            }
-          >
-            {loading ? (
-              <div className="rounded-panel bg-raised p-6 text-center text-label text-muted dark:bg-surface">
-                {TEMPLATE_LIBRARY.loading}
-              </div>
-            ) : (
-              filteredTemplates.map((tpl) => {
-                const isSelected = tpl.id === selectedTemplateId;
-                return (
-                  <article
-                    key={tpl.id}
-                    className={`relative rounded-panel p-5 transition-shadow ${
-                      isSelected
-                        ? 'bg-raised ring-2 ring-accent shadow-[0_1px_3px_rgb(29_31_26/0.06),0_8px_20px_rgb(29_31_26/0.05)] dark:bg-surface'
-                        : 'bg-raised shadow-[0_1px_3px_rgb(29_31_26/0.04),0_6px_18px_rgb(29_31_26/0.03)] hover:ring-1 hover:ring-line dark:bg-surface'
-                    }`}
-                  >
-                    <h2 className="break-words text-base leading-snug font-semibold text-text">
-                      <button
-                        type="button"
-                        onClick={(event) => {
-                          templateButtonRef.current = event.currentTarget;
-                          setSelectedTemplateId(tpl.id);
-                          if (compact) {
-                            requestAnimationFrame(() => detailRegionRef.current?.focus());
-                          }
-                        }}
-                        aria-controls="selected-template-details"
-                        aria-pressed={isSelected}
-                        data-testid={`template-card-${tpl.id}`}
-                        className="flex min-h-6 w-full cursor-pointer items-center text-left outline-hidden after:absolute after:inset-0 after:rounded-panel focus-visible:after:outline-3 focus-visible:after:outline-solid focus-visible:after:outline-focus"
-                      >
-                        {tpl.name}
-                      </button>
-                    </h2>
-                    <p className="mt-1.5 line-clamp-2 text-compact leading-relaxed text-muted">{tpl.description}</p>
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-meta font-medium text-muted">
-                      <span>
-                        {tpl.measurementCount} measurements · {tpl.materialCount} materials
-                      </span>
-                      {tpl.lifecycleState !== 'published' && (
-                        <StatusChip tone={lifecycleTone(tpl.lifecycleState)}>
-                          {lifecycleLabel(tpl.lifecycleState)}
-                        </StatusChip>
-                      )}
-                    </div>
-                  </article>
-                );
-              })
-            )}
-          </section>
+          <div className={compact && selectedTemplateId ? 'hidden' : 'relative lg:col-span-5'}>
+            <section
+              aria-label="Template results"
+              className="space-y-3.5 lg:max-h-[calc(100dvh-14rem)] lg:overflow-y-auto lg:p-1 lg:pb-8"
+            >
+              {loading ? (
+                <div className="rounded-panel border border-line bg-raised p-6 text-center text-label text-muted dark:bg-surface">
+                  {TEMPLATE_LIBRARY.loading}
+                </div>
+              ) : (
+                filteredTemplates.map((tpl) => {
+                  const isSelected = tpl.id === selectedTemplateId;
+                  return (
+                    <article
+                      key={tpl.id}
+                      className={`relative rounded-panel p-5 transition-shadow ${
+                        isSelected
+                          ? 'border border-transparent bg-raised ring-2 ring-accent shadow-[0_1px_3px_rgb(29_31_26/0.06),0_8px_20px_rgb(29_31_26/0.05)] dark:bg-surface'
+                          : 'border border-line bg-raised shadow-[0_1px_3px_rgb(29_31_26/0.04),0_6px_18px_rgb(29_31_26/0.03)] hover:ring-1 hover:ring-line dark:bg-surface'
+                      }`}
+                    >
+                      <h2 className="break-words text-base leading-snug font-semibold text-text">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            templateButtonRef.current = event.currentTarget;
+                            setSelectedTemplateId(tpl.id);
+                            if (compact) {
+                              requestAnimationFrame(() => detailRegionRef.current?.focus());
+                            }
+                          }}
+                          aria-controls="selected-template-details"
+                          aria-pressed={isSelected}
+                          data-testid={`template-card-${tpl.id}`}
+                          className="flex min-h-6 w-full cursor-pointer items-center text-left outline-hidden after:absolute after:inset-0 after:rounded-panel focus-visible:after:outline-3 focus-visible:after:outline-solid focus-visible:after:outline-focus"
+                        >
+                          {tpl.name}
+                        </button>
+                      </h2>
+                      <p className="mt-1.5 line-clamp-2 text-compact leading-relaxed text-muted">{tpl.description}</p>
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-meta font-medium text-muted">
+                        <span>
+                          {tpl.measurementCount} measurements · {tpl.materialCount} materials
+                        </span>
+                        {tpl.lifecycleState !== 'published' && (
+                          <StatusChip tone={lifecycleTone(tpl.lifecycleState)}>
+                            {lifecycleLabel(tpl.lifecycleState)}
+                          </StatusChip>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </section>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none hidden lg:absolute lg:inset-x-0 lg:bottom-0 lg:block lg:h-10 lg:bg-linear-to-t lg:from-bg lg:to-transparent"
+            />
+          </div>
 
           {/* Right Column: Template Blueprint Inspector, Part Composer & Staff Governance */}
           <section
@@ -697,12 +699,12 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
             )}
 
             {!selectedTemplate || !composedResult ? (
-              <div className="rounded-panel bg-raised p-8 text-center text-label text-muted dark:bg-surface">
+              <div className="rounded-panel border border-line bg-raised p-8 text-center text-label text-muted dark:bg-surface">
                 {TEMPLATE_LIBRARY.opening}
               </div>
             ) : (
               <div
-                className="space-y-7 rounded-panel bg-raised p-6 shadow-[0_1px_3px_rgb(29_31_26/0.04),0_6px_18px_rgb(29_31_26/0.03)] dark:bg-surface sm:p-7"
+                className="space-y-7 rounded-panel border border-line bg-raised p-6 shadow-[0_1px_3px_rgb(29_31_26/0.04),0_6px_18px_rgb(29_31_26/0.03)] dark:bg-surface sm:p-7"
                 data-testid="template-detail-inspector"
               >
                 {/* Inspector Header & Primary Action */}
@@ -982,7 +984,7 @@ export const TemplateLibraryStudio: React.FC<TemplateLibraryStudioProps> = ({ ac
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3">
                       <TextField
                         label="Template name"
                         value={editDraftName}

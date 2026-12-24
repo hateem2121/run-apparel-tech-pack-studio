@@ -138,6 +138,91 @@ test.describe('Template Library Studio WCAG 2.2 AA tokens, contrast, and toggle 
     }
   });
 
+  test('renders semantic borders across themes, uses viewport-relative catalog height, and aligns governance inputs', async ({
+    page,
+  }) => {
+    await signInAs(page, 'run_admin');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/?view=templates');
+    await page.getByTestId('template-detail-inspector').waitFor();
+    await page.getByTestId('template-governance-panel').waitFor();
+
+    // Check semantic border-line across light, dark, and high-contrast themes.
+    for (const theme of ['light', 'dark', 'high-contrast'] as const) {
+      await setTheme(page, theme);
+      await waitForStillScreen(page);
+
+      const borderMetrics = await page.evaluate(() => {
+        const inspector = document.querySelector('[data-testid="template-detail-inspector"]');
+        const cards = [...document.querySelectorAll('section[aria-label="Template results"] article')];
+        const unselectedCard = cards.find((card) => !card.querySelector('button[aria-pressed="true"]'));
+        const selectedCard = cards.find((card) => card.querySelector('button[aria-pressed="true"]'));
+        const getBorder = (el: Element | null | undefined) => {
+          if (!el) return null;
+          const cs = getComputedStyle(el);
+          return { width: Number.parseFloat(cs.borderTopWidth), color: cs.borderTopColor };
+        };
+        return {
+          inspector: getBorder(inspector),
+          unselectedCard: getBorder(unselectedCard),
+          selectedCard: getBorder(selectedCard),
+        };
+      });
+
+      expect(borderMetrics.inspector?.width, `inspector border width (${theme})`).toBeGreaterThanOrEqual(1);
+      expect(borderMetrics.inspector?.color, `inspector border color (${theme})`).not.toBe('rgba(0, 0, 0, 0)');
+      expect(borderMetrics.unselectedCard?.width, `unselected card border width (${theme})`).toBeGreaterThanOrEqual(1);
+      expect(borderMetrics.unselectedCard?.color, `unselected card border color (${theme})`).not.toBe(
+        'rgba(0, 0, 0, 0)',
+      );
+      expect(borderMetrics.selectedCard?.width, `selected card border width (${theme})`).toBeGreaterThanOrEqual(1);
+    }
+
+    // Check viewport-relative catalog list max-height (not fixed 860px) and that the last card is clickable.
+    const catalogMetrics = await page.evaluate(() => {
+      const list = document.querySelector('section[aria-label="Template results"]');
+      if (!list) return null;
+      const cs = getComputedStyle(list);
+      return {
+        maxHeight: Number.parseFloat(cs.maxHeight),
+        paddingBottom: Number.parseFloat(cs.paddingBottom),
+      };
+    });
+    expect(catalogMetrics).not.toBeNull();
+    expect(catalogMetrics?.maxHeight).toBeLessThan(860);
+    expect(catalogMetrics?.paddingBottom).toBeGreaterThanOrEqual(32);
+
+    const lastCardButton = page.locator('section[aria-label="Template results"] article button').last();
+    await lastCardButton.scrollIntoViewIfNeeded();
+    await lastCardButton.click();
+    await expect(lastCardButton).toHaveAttribute('aria-pressed', 'true');
+
+    // Check governance 3-column inputs align along one horizontal baseline at 640px and 1024px.
+    for (const width of [640, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await waitForStillScreen(page);
+
+      // On compact (<1024px) ensure the detail inspector is open
+      const inspectorVisible = await page.getByTestId('template-detail-inspector').isVisible();
+      if (!inspectorVisible) {
+        await page.locator('[data-testid^="template-card-"]').first().click();
+        await page.getByTestId('template-detail-inspector').waitFor();
+      }
+
+      const govInputs = page.locator('[data-testid="template-governance-panel"] input');
+      await expect(govInputs).toHaveCount(3);
+      const boxes = await Promise.all([0, 1, 2].map((idx) => govInputs.nth(idx).boundingBox()));
+      for (const box of boxes) {
+        expect(box, `governance input bounding box at ${width}px`).not.toBeNull();
+      }
+      const ys = boxes.map((b) => b?.y ?? 0);
+      expect(
+        Math.max(...ys) - Math.min(...ys),
+        `governance input vertical misalignment at ${width}px`,
+      ).toBeLessThanOrEqual(2);
+    }
+  });
+
   test('template card buttons meet >= 24px target size, inspector peer headings are level 3, and part checkboxes sit in a named group', async ({
     page,
   }) => {

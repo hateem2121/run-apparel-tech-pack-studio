@@ -191,6 +191,21 @@ test('Staff review workspace is clean under axe in three looks across Overview, 
   await expect(page.getByTestId('review-drawing-overlay-svg')).toBeVisible();
   for (const theme of ['light', 'dark', 'high-contrast'] as const) {
     await setTheme(page, theme);
+    const paperMat = await page.getByTestId('review-drawing-overlay-svg').evaluate((svg) => {
+      const svgStyle = getComputedStyle(svg);
+      const backdrop = svg.querySelector('rect');
+      const reticleDot = svg.querySelector('g[transform] circle[r="3.5"]');
+      return {
+        svgBg: svgStyle.backgroundColor,
+        borderWidth: Number.parseFloat(svgStyle.borderTopWidth),
+        backdropFill: backdrop?.getAttribute('fill') ?? null,
+        reticleFill: reticleDot?.getAttribute('fill') ?? null,
+      };
+    });
+    expect(paperMat.svgBg, `Drawings SVG background (${theme})`).toBe('rgb(250, 249, 246)');
+    expect(paperMat.borderWidth, `Drawings SVG border (${theme})`).toBeGreaterThanOrEqual(1);
+    expect(paperMat.backdropFill, `Drawings backdrop rect (${theme})`).toBe('#FAF9F6');
+    expect(paperMat.reticleFill, `Drawings reticle ink (${theme})`).toBe('#3C4E00');
     expect(await axeViolations(page, [WORKSPACE]), `Drawings ${theme}`).toEqual([]);
   }
 
