@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { type FactoryEngineeringOverlay, FactoryEngineeringOverlaySchema } from '../../domain/factoryOverlaySchemas';
 import type { TechPackProject } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
@@ -8,7 +8,32 @@ import { TextField } from '../components/TextField';
 
 export type StaffFactoryOverlayPanelProps = {
   project: TechPackProject;
+  /** Optional preloaded overlay (skips initial loading state; useful for deterministic rendering/tests). */
+  initialOverlay?: FactoryEngineeringOverlay;
 };
+
+type FactoryOverlayCardProps = {
+  legend: ReactNode;
+  gridClassName: string;
+  children: ReactNode;
+};
+
+/**
+ * Wraps a repeated factory overlay card in a native <fieldset> + <legend>
+ * (WCAG 2.2 Technique H71). Card padding lives on the outer <div> and CSS Grid
+ * classes live on the inner <div> so Chromium and Safari render the legend and
+ * responsive columns consistently.
+ */
+function FactoryOverlayCard({ legend, gridClassName, children }: FactoryOverlayCardProps) {
+  return (
+    <div className="min-w-0 rounded-card bg-raised p-4">
+      <fieldset className="m-0 min-w-0 border-0 p-0">
+        <legend className="mb-3 block w-full p-0 font-semibold">{legend}</legend>
+        <div className={`grid min-w-0 grid-cols-1 items-end gap-3 ${gridClassName}`}>{children}</div>
+      </fieldset>
+    </div>
+  );
+}
 
 /**
  * Staff-only Factory Engineering Overlay panel inside the Staff Review Workspace.
@@ -16,15 +41,18 @@ export type StaffFactoryOverlayPanelProps = {
  * waste %, ISO stitch/seam codes, QC tolerances, master carton dims) without mutating
  * the customer's immutable submitted snapshot; automatically merged into Factory PDFs.
  */
-export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelProps) {
-  const [overlay, setOverlay] = useState<FactoryEngineeringOverlay>(() => FactoryEngineeringOverlaySchema.parse({}));
+export function StaffFactoryOverlayPanel({ project, initialOverlay }: StaffFactoryOverlayPanelProps) {
+  const [overlay, setOverlay] = useState<FactoryEngineeringOverlay>(() =>
+    FactoryEngineeringOverlaySchema.parse(initialOverlay ?? {}),
+  );
   const [stateVersion, setStateVersion] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialOverlay);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [status, setStatus] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    if (initialOverlay) return;
     let cancelled = false;
     setLoading(true);
     techPackApiClient
@@ -50,7 +78,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
     return () => {
       cancelled = true;
     };
-  }, [project.id]);
+  }, [project.id, initialOverlay]);
 
   const update = (updater: (prev: FactoryEngineeringOverlay) => FactoryEngineeringOverlay) => {
     setOverlay((prev) => updater(prev));
@@ -119,13 +147,15 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
             {materials.map((mat) => {
               const ov = overlay.materialOverrides[mat.id] ?? {};
               return (
-                <div
+                <FactoryOverlayCard
                   key={mat.id}
-                  className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-card bg-raised p-4 @md:grid-cols-2 @xl:grid-cols-[minmax(10rem,1fr)_minmax(0,1.4fr)_minmax(10rem,1.05fr)]"
+                  legend={
+                    <>
+                      <span className="font-mono">{mat.materialCode}</span> · {mat.materialName}
+                    </>
+                  }
+                  gridClassName="@md:grid-cols-2 @xl:grid-cols-[minmax(10rem,1fr)_minmax(0,1.4fr)_minmax(10rem,1.05fr)]"
                 >
-                  <p className="col-span-full font-semibold">
-                    <span className="font-mono">{mat.materialCode}</span> · {mat.materialName}
-                  </p>
                   <DecimalField
                     label={`Cuttable width (${ov.widthUnit ?? mat.widthUnit})`}
                     value={ov.usableWidth ?? mat.usableWidth.value}
@@ -167,7 +197,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                       }))
                     }
                   />
-                </div>
+                </FactoryOverlayCard>
               );
             })}
           </div>
@@ -182,13 +212,15 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
             {project.bomEntries.map((bom) => {
               const ov = overlay.bomOverrides[bom.id] ?? {};
               return (
-                <div
+                <FactoryOverlayCard
                   key={bom.id}
-                  className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-card bg-raised p-4 @md:grid-cols-2 @xl:grid-cols-3"
+                  legend={
+                    <>
+                      <span className="font-mono">{bom.partCode}</span> · {bom.componentName} ({bom.consumptionUnit})
+                    </>
+                  }
+                  gridClassName="@md:grid-cols-2 @xl:grid-cols-3"
                 >
-                  <p className="col-span-full font-semibold">
-                    <span className="font-mono">{bom.partCode}</span> · {bom.componentName} ({bom.consumptionUnit})
-                  </p>
                   <DecimalField
                     label={`Consumption (${bom.consumptionUnit}/pc)`}
                     value={ov.consumptionPerUnit ?? bom.consumptionPerUnit.value}
@@ -229,7 +261,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                       }))
                     }
                   />
-                </div>
+                </FactoryOverlayCard>
               );
             })}
           </div>
@@ -244,13 +276,15 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
             {project.constructionSpecs.map((spec) => {
               const ov = overlay.constructionOverrides[spec.id] ?? {};
               return (
-                <div
+                <FactoryOverlayCard
                   key={spec.id}
-                  className="grid min-w-0 grid-cols-1 items-end gap-3 rounded-card bg-raised p-4 @md:grid-cols-2 @4xl:grid-cols-4"
+                  legend={
+                    <>
+                      <span className="font-mono">{spec.operationCode}</span> · {spec.areaOrSeam}
+                    </>
+                  }
+                  gridClassName="@md:grid-cols-2 @4xl:grid-cols-4"
                 >
-                  <p className="col-span-full font-semibold">
-                    <span className="font-mono">{spec.operationCode}</span> · {spec.areaOrSeam}
-                  </p>
                   <TextField
                     label="ISO 4915 stitch"
                     value={ov.stitchTypeIsoCode ?? spec.stitchTypeIsoCode}
@@ -303,7 +337,7 @@ export function StaffFactoryOverlayPanel({ project }: StaffFactoryOverlayPanelPr
                       }))
                     }
                   />
-                </div>
+                </FactoryOverlayCard>
               );
             })}
           </div>
