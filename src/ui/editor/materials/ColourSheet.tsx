@@ -1,7 +1,17 @@
-import { Paperclip, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Info, Paperclip, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { resolveInksForColorway } from '../../../domain/artworkFormatting';
 import { approvedLabDip, evaluateLabDipOption, sortedLabDips } from '../../../domain/colourApprovalEngine';
 import { extractLibraryColorwaySpec } from '../../../domain/materialLibrarySync';
+import {
+  COLOR_STANDARD_SYSTEM_LABELS,
+  type ColorStandardSystem,
+  findPantoneSwatchByRef,
+  hexToRgbLabel,
+  loadPantoneCatalog,
+  type PantoneSwatch,
+  PHYSICAL_LAB_DIP_DISCLAIMER,
+} from '../../../domain/pantoneCatalog';
 import { type ColourTolerance, LabDipDecisionSchema, LightSourceSchema } from '../../../domain/sampleSchemas';
 import type { ColorwayVariant, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
@@ -11,6 +21,7 @@ import { DecimalField } from '../../components/DecimalField';
 import { FileUploadButton } from '../../components/FileUploadButton';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
 import { normalizeOptionalIsoDate, parseMeasureInput } from '../../components/measureInput';
+import { PantoneSwatchCombobox } from '../../components/PantoneSwatchCombobox';
 import { Select, SelectItem } from '../../components/Select';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { Sheet } from '../../components/Sheet';
@@ -19,9 +30,11 @@ import { StatusMessage } from '../../components/StatusMessage';
 import { TechnicalDetailsDisclosure } from '../../components/TechnicalDetailsDisclosure';
 import { TextField } from '../../components/TextField';
 import { MATERIALS_STEP } from '../../copy/terms';
+import { DECORATION_METHOD_NAMES } from '../sewing/sewingChanges';
 import { LibraryLinkBar } from './LibraryLinkBar';
 import {
   addLabDip,
+  applyColourSwatchSelection,
   COLOUR_STATUS_NAMES,
   deleteColour,
   LAB_DIP_DECISION_NAMES,
@@ -48,12 +61,32 @@ const DEFAULT_PICKER_VALUE = [String.fromCharCode(35), '1d1f1a'].join('');
 export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, onClose }: ColourSheetProps) {
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [refDraft, setRefDraft] = useState<string | null>(null);
+  const [pantoneCatalog, setPantoneCatalog] = useState<readonly PantoneSwatch[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadPantoneCatalog().then((items) => {
+      if (!cancelled) setPantoneCatalog(items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const applicableArtworks = useMemo(() => {
+    if (!colour) return [];
+    return project.decorationSpecs.filter((dec) => {
+      const ids = dec.applicableColorwayIds ?? [];
+      return ids.length === 0 || ids.includes(colour.id);
+    });
+  }, [colour, project.decorationSpecs]);
 
   if (!colour) return null;
 
   const approved = approvedLabDip(colour);
   const tolerance = colour.colourTolerance;
   const rounds = sortedLabDips(colour).toReversed();
+  const rgbReadout = hexToRgbLabel(colour.hexPreview);
 
   const attachFile = async (roundId: string, existingIds: string[], file: File | undefined) => {
     if (!file) return;
@@ -138,17 +171,61 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
               isReadOnly={isReadOnly}
               onChange={(name) => onChange(updateColour(project, colour.id, (c) => ({ ...c, name }), now()))}
             />
-            <TextField
+            <PantoneSwatchCombobox
               label="Pantone or lab-dip reference"
               placeholder="e.g. 19-4006 TCX"
               value={refDraft ?? colour.pantoneOrColorRef.value ?? ''}
+              selectedSystem={colour.colorStandardSystem}
               isReadOnly={isReadOnly}
+              inputTestId="colour-pantone-combobox"
               onChange={(value) => {
                 setRefDraft(value);
                 onChange(setColourReference(project, colour.id, value, actorId, now()));
               }}
+              onSelectSwatch={(swatch) => {
+                setRefDraft(null);
+                onChange(
+                  applyColourSwatchSelection(
+                    project,
+                    colour.id,
+                    {
+                      reference: swatch.code,
+                      colorStandardSystem: swatch.system,
+                      hexPreview: swatch.hex,
+                    },
+                    actorId,
+                    now(),
+                  ),
+                );
+              }}
               onBlur={() => setRefDraft(null)}
             />
+            <Select
+              label="Colour standard system"
+              value={colour.colorStandardSystem ?? 'auto'}
+              isDisabled={isReadOnly}
+              onChange={(value) => {
+                const chosen = String(value ?? 'auto');
+                onChange(
+                  updateColour(
+                    project,
+                    colour.id,
+                    (c) => ({
+                      ...c,
+                      colorStandardSystem: chosen === 'auto' ? undefined : (chosen as ColorStandardSystem),
+                    }),
+                    now(),
+                  ),
+                );
+              }}
+            >
+              <SelectItem id="auto">Auto-detect / custom</SelectItem>
+              {Object.entries(COLOR_STANDARD_SYSTEM_LABELS).map(([id, label]) => (
+                <SelectItem key={id} id={id}>
+                  {label}
+                </SelectItem>
+              ))}
+            </Select>
             <Select
               label="Status"
               value={colour.status}
@@ -173,31 +250,106 @@ export function ColourSheet({ project, colour, isReadOnly, actorId, onChange, on
             </Select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 rounded-card bg-surface p-4">
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 text-label font-semibold">
-              <input
-                type="color"
-                disabled={isReadOnly}
-                aria-label={`Screen colour for ${colour.code}`}
-                value={colour.hexPreview ?? DEFAULT_PICKER_VALUE}
-                onChange={(event) => {
-                  const hexPreview = event.currentTarget.value.toUpperCase();
-                  onChange(updateColour(project, colour.id, (c) => ({ ...c, hexPreview }), now()));
-                }}
-                className="h-11 w-11 cursor-pointer rounded-button border border-line-control bg-raised p-1 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus"
+          <div className="flex flex-col gap-3 rounded-card bg-surface p-4" data-testid="screen-preview-swatch-card">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-label font-semibold text-text">Screen preview swatch</span>
+              {rgbReadout && <span className="font-mono text-micro text-muted">{rgbReadout}</span>}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <div
+                aria-hidden
+                className="h-12 min-w-32 flex-1 rounded-button border border-line bg-wash"
+                style={colour.hexPreview ? { backgroundColor: colour.hexPreview } : undefined}
               />
-              <span>Screen preview colour</span>
-            </label>
-            {colour.hexPreview && !isReadOnly && (
-              <Button
-                size="small"
-                variant="quiet"
-                onPress={() => onChange(updateColour(project, colour.id, (c) => ({ ...c, hexPreview: null }), now()))}
-              >
-                Clear preview
-              </Button>
-            )}
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-compact font-semibold">
+                <input
+                  type="color"
+                  disabled={isReadOnly}
+                  aria-label={`Screen colour for ${colour.code}`}
+                  value={colour.hexPreview ?? DEFAULT_PICKER_VALUE}
+                  onChange={(event) => {
+                    const hexPreview = event.currentTarget.value.toUpperCase();
+                    onChange(updateColour(project, colour.id, (c) => ({ ...c, hexPreview }), now()));
+                  }}
+                  className="h-11 w-11 cursor-pointer rounded-button border border-line-control bg-raised p-1 outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50"
+                />
+                <span className="sr-only">Screen preview colour</span>
+              </label>
+              {colour.hexPreview && !isReadOnly && (
+                <Button
+                  size="small"
+                  variant="quiet"
+                  onPress={() => onChange(updateColour(project, colour.id, (c) => ({ ...c, hexPreview: null }), now()))}
+                >
+                  Clear preview
+                </Button>
+              )}
+            </div>
+            <p className="flex items-start gap-2 text-compact text-muted">
+              <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>{PHYSICAL_LAB_DIP_DISCLAIMER}</span>
+            </p>
           </div>
+
+          {applicableArtworks.length > 0 && (
+            <section
+              aria-labelledby="colour-artwork-ink-title"
+              className="flex flex-col gap-3 rounded-card bg-surface p-4"
+              data-testid="colour-artwork-ink-card"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="colour-artwork-ink-title" className="text-label font-semibold text-text">
+                  Artwork ink mapping for {colour.code}
+                </h3>
+                <span className="font-mono text-micro text-muted">
+                  {applicableArtworks.length} {applicableArtworks.length === 1 ? 'placement' : 'placements'}
+                </span>
+              </div>
+              <ul className="flex flex-col gap-2">
+                {applicableArtworks.map((dec) => {
+                  const resolved = resolveInksForColorway(dec, colour.id);
+                  return (
+                    <li
+                      key={dec.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-button bg-raised px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono text-compact font-semibold text-text">
+                          {dec.code} {dec.name}
+                        </p>
+                        <p className="text-micro text-muted">
+                          {DECORATION_METHOD_NAMES[dec.method]}
+                          {resolved.note ? ` · ${resolved.note}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {resolved.inkColors.length === 0 ? (
+                          <span className="text-micro text-muted">No ink set</span>
+                        ) : (
+                          resolved.inkColors.map((ink) => {
+                            const swatch = findPantoneSwatchByRef(pantoneCatalog, ink);
+                            return (
+                              <span
+                                key={ink}
+                                className="inline-flex items-center gap-1.5 rounded-chip bg-surface px-2 py-1 font-mono text-micro text-text"
+                              >
+                                <span
+                                  aria-hidden
+                                  className="size-3.5 shrink-0 rounded-chip border border-line bg-wash"
+                                  style={swatch ? { backgroundColor: swatch.hex } : undefined}
+                                />
+                                <span>{ink}</span>
+                              </span>
+                            );
+                          })
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
 
           <MediaAttachmentStrip
             projectId={project.id}

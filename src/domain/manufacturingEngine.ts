@@ -298,7 +298,10 @@ export function inspectColorwayDependencies(project: TechPackProject, colorwayId
 
   const dependentDecorationIds: string[] = [];
   for (const dec of project.decorationSpecs) {
-    if ((dec.applicableColorwayIds ?? []).includes(colorwayId)) {
+    if (
+      (dec.applicableColorwayIds ?? []).includes(colorwayId) ||
+      (dec.colorwayInkMappings ?? []).some((m) => m.colorwayId === colorwayId)
+    ) {
       dependentDecorationIds.push(dec.id);
     }
   }
@@ -357,6 +360,9 @@ export function removeColorwayWithSafeguard(
   const nextDec = project.decorationSpecs.map((d) => ({
     ...d,
     applicableColorwayIds: (d.applicableColorwayIds ?? []).filter((id) => id !== colorwayId),
+    ...(d.colorwayInkMappings
+      ? { colorwayInkMappings: d.colorwayInkMappings.filter((m) => m.colorwayId !== colorwayId) }
+      : {}),
   }));
   const nextPkg = project.packagingConfig
     ? {

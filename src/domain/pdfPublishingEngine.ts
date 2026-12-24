@@ -21,6 +21,12 @@ import {
 } from 'pdf-lib';
 import QRCode from 'qrcode';
 import { ensureHydratedDrawingDoc } from '../services/drawingAdapter';
+import {
+  buildArtworkColorwayInkRows,
+  formatApplicableColorwaysSummary,
+  formatApplicableSizesSummary,
+  formatColorwayInkBreakdownInline,
+} from './artworkFormatting';
 import { isPartSizeAmount } from './bomUnits';
 import {
   type CareGlyphPrimitive,
@@ -2623,7 +2629,14 @@ export function buildTypedDocumentLayoutModel(
               : 'ILLUSTRATIVE PLACEMENT ONLY (UNVERIFIED)',
             notes: preparePdfText(
               [
-                d.artworkColors?.length ? `Colors: ${d.artworkColors.join(', ')}` : '',
+                d.artworkColors?.length ? `Ink colors: ${d.artworkColors.join(', ')}` : '',
+                d.applicableColorwayIds?.length
+                  ? `Colorways: ${formatApplicableColorwaysSummary(d, project.colorways)}`
+                  : '',
+                d.applicableSizeCodes?.length ? `Sizes: ${formatApplicableSizesSummary(d)}` : '',
+                d.colorwayInkMappings?.length
+                  ? `Per-colorway inks: ${formatColorwayInkBreakdownInline(d, project.colorways)}`
+                  : '',
                 d.colorwayNote,
                 d.productionNotes,
               ]
@@ -2632,6 +2645,47 @@ export function buildTypedDocumentLayoutModel(
             ),
           })),
         });
+
+        const colorwayInkRows = buildArtworkColorwayInkRows(project.decorationSpecs, project.colorways);
+        if (colorwayInkRows.length > 0) {
+          blocks.push({
+            kind: 'table',
+            tableTitle: `Artwork Colourway Ink Breakdown (${colorwayInkRows.length} Mapping${colorwayInkRows.length === 1 ? '' : 's'})`,
+            tableSubtitle: 'Per-colorway ink, thread, and print overrides for factory screen and embroidery setup.',
+            columns: [
+              {
+                key: 'artCode',
+                header: 'Art Code',
+                widthPt: contentWidthPt * 0.12,
+                align: 'left',
+                isMonospace: true,
+                isRowHeader: true,
+              },
+              { key: 'artName', header: 'Artwork', widthPt: contentWidthPt * 0.22, align: 'left' },
+              {
+                key: 'colorway',
+                header: 'Garment Colourway',
+                widthPt: contentWidthPt * 0.22,
+                align: 'left',
+              },
+              {
+                key: 'inkColors',
+                header: 'Ink / Thread Colours',
+                widthPt: contentWidthPt * 0.26,
+                align: 'left',
+                isMonospace: true,
+              },
+              { key: 'note', header: 'Ink Notes', widthPt: contentWidthPt * 0.18, align: 'left' },
+            ],
+            rows: colorwayInkRows.map((row) => ({
+              artCode: preparePdfText(row.artCode),
+              artName: preparePdfText(row.artName),
+              colorway: preparePdfText(`${row.colorwayCode} · ${row.colorwayName}`),
+              inkColors: preparePdfText(row.inkColors),
+              note: preparePdfText(row.note),
+            })),
+          });
+        }
 
         const artImages = project.decorationSpecs.flatMap((d) => {
           const ids = Array.from(
