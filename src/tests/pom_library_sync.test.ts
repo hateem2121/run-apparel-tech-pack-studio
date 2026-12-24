@@ -14,6 +14,7 @@ import {
 import { extractLibraryPomSpec, instantiatePomFromLibrary } from '../domain/materialLibrarySync';
 import { recalculateAllProjectPoms } from '../domain/measurementEngine';
 import { createUserTraceableNumber, type TechPackProject } from '../domain/schemas';
+import { ProjectAssetStorageService } from '../server/assetStorageService';
 import {
   EphemeralFilesystemR2Driver,
   type ID1CompatibleSqlDriver,
@@ -22,7 +23,7 @@ import {
 } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
-import { AuthorizationError } from '../services/authService';
+import { AuthorizationError, identityAccessService } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 
 function extractCookie(res: Response): string {
@@ -1229,6 +1230,296 @@ test('Brand POM Library enforces write RBAC: blocks viewer, factory, and inactiv
         AuthorizationError,
       );
     }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Library HTM asset upload RBAC: denies viewer, factory, and inactive actors before decoding or writing storage', async () => {
+  const baseActor: ActorIdentity = {
+    userId: 'usr_rbac_test',
+    displayName: 'RBAC Test User',
+    email: 'rbac@example.test',
+    role: 'customer',
+    brandRole: 'owner',
+    organizationId: 'org_rbac_brand',
+    organizationName: 'RBAC Brand',
+    isDevelopmentFixture: false,
+    accountStatus: 'active',
+  };
+
+  assert.equal(
+    identityAccessService.canUploadLibraryAsset({ ...baseActor, role: 'customer', brandRole: 'owner' }),
+    true,
+  );
+  assert.equal(
+    identityAccessService.canUploadLibraryAsset({ ...baseActor, role: 'customer', brandRole: 'editor' }),
+    true,
+  );
+  assert.equal(
+    identityAccessService.canUploadLibraryAsset({ ...baseActor, role: 'staff', brandRole: undefined }),
+    true,
+  );
+  assert.equal(
+    identityAccessService.canUploadLibraryAsset({ ...baseActor, role: 'admin', brandRole: undefined }),
+    true,
+  );
+  assert.equal(
+    identityAccessService.canUploadLibraryAsset({ ...baseActor, role: 'customer', brandRole: 'viewer' }),
+    false,
+  );
+  assert.equal(
+    identityAccessService.canUploadLibraryAsset({ ...baseActor, role: 'factory', brandRole: undefined }),
+    false,
+  );
+  assert.equal(
+    identityAccessService.canUploadLibraryAsset({
+      ...baseActor,
+      role: 'customer',
+      brandRole: 'owner',
+      accountStatus: 'suspended',
+    }),
+    false,
+  );
+  assert.equal(
+    identityAccessService.canUploadLibraryAsset({
+      ...baseActor,
+      role: 'admin',
+      brandRole: undefined,
+      accountStatus: 'pending_activation',
+    }),
+    false,
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-pom-htm-rbac-test-'));
+  const dbPath = path.join(tmpDir, 'htm-rbac.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const r2Driver = new EphemeralFilesystemR2Driver(r2Dir);
+  const store = new SqliteTechPackStore(driver);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'test',
+    ALLOW_DEV_AUTH_FIXTURES: 'false',
+    ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-htm-rbac-secret-1234',
+  };
+  const accountSvc = new AccountSessionService(driver, { env });
+  const assetSvc = new ProjectAssetStorageService(driver, r2Driver, store);
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver,
+    accountService: accountSvc,
+    autoBackup: null,
+    env,
+  });
+
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  const originHeaders = { 'Content-Type': 'application/json', Origin: base };
+
+  const countLibraryAssetRows = async () =>
+    (await driver.prepare('SELECT COUNT(*) AS cnt FROM library_assets').first<{ cnt: number }>())?.cnt ?? -1;
+
+  const listR2Objects = (): string[] => {
+    const out: string[] = [];
+    const walk = (dir: string) => {
+      if (!fs.existsSync(dir)) return;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (!entry.name.endsWith('.meta.json')) out.push(full);
+      }
+    };
+    walk(r2Dir);
+    return out;
+  };
+
+  try {
+    // Direct service calls: rejected before filename/MIME/buffer validation even with invalid input
+    for (const deniedActor of [
+      { ...baseActor, userId: 'usr_direct_viewer', role: 'customer' as const, brandRole: 'viewer' as const },
+      { ...baseActor, userId: 'usr_direct_factory', role: 'factory' as const, brandRole: undefined },
+      {
+        ...baseActor,
+        userId: 'usr_direct_suspended',
+        role: 'customer' as const,
+        brandRole: 'owner' as const,
+        accountStatus: 'suspended' as const,
+      },
+      {
+        ...baseActor,
+        userId: 'usr_direct_pending',
+        role: 'admin' as const,
+        brandRole: undefined,
+        accountStatus: 'pending_activation' as const,
+      },
+    ]) {
+      await assert.rejects(
+        assetSvc.uploadLibraryAsset(deniedActor, {
+          fileName: '../invalid.exe',
+          mimeType: 'application/x-msdownload',
+          contentBase64OrUtf8: '',
+          encoding: 'utf8',
+        }),
+        AuthorizationError,
+        `Direct uploadLibraryAsset must reject ${deniedActor.userId} before input validation`,
+      );
+    }
+    assert.equal(await countLibraryAssetRows(), 0, 'Direct rejected uploads must not create library_assets rows');
+    assert.equal(listR2Objects().length, 0, 'Direct rejected uploads must not write R2 objects');
+
+    const rejectedAuditsBeforeHttp = await driver
+      .prepare("SELECT actor_user_id FROM audit_events WHERE action = 'asset.access_rejected'")
+      .all<{ actor_user_id: string }>();
+    assert.equal(
+      rejectedAuditsBeforeHttp.length,
+      4,
+      'Each direct rejection must record an asset.access_rejected audit',
+    );
+
+    // Bootstrap RUN Admin
+    const bootRes = await fetch(`${base}/api/v1/auth/bootstrap-admin`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        bootstrapSecret: 'bootstrap-htm-rbac-secret-1234',
+        email: 'admin@htm-rbac.test',
+        displayName: 'RUN Admin',
+        password: 'AdminPassword123',
+      }),
+    });
+    assert.equal(bootRes.status, 201);
+    const adminCookie = extractCookie(bootRes);
+    const { csrfToken: adminCsrf } = (await bootRes.json()) as { csrfToken: string };
+    const adminHeaders = { ...originHeaders, Cookie: adminCookie, 'x-csrf-token': adminCsrf };
+
+    const inviteAndAccept = async (
+      inviterHeaders: Record<string, string>,
+      endpoint: '/api/v1/auth/invitations' | '/api/v1/team/invitations',
+      inviteBody: Record<string, unknown>,
+      displayName: string,
+      password: string,
+    ) => {
+      const invRes = await fetch(`${base}${endpoint}`, {
+        method: 'POST',
+        headers: inviterHeaders,
+        body: JSON.stringify(inviteBody),
+      });
+      if (invRes.status !== 201) {
+        assert.fail(`invite failed (${invRes.status}): ${await invRes.text()}`);
+      }
+      const { previewInvitationToken } = (await invRes.json()) as { previewInvitationToken: string };
+      const accRes = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+        method: 'POST',
+        headers: originHeaders,
+        body: JSON.stringify({ token: previewInvitationToken, displayName, password }),
+      });
+      if (accRes.status !== 201) {
+        assert.fail(`accept failed (${accRes.status}): ${await accRes.text()}`);
+      }
+      const cookie = extractCookie(accRes);
+      const data = (await accRes.json()) as {
+        csrfToken: string;
+        user: { id: string; role: string; brandRole?: string; organizationId: string };
+      };
+      return {
+        cookie,
+        csrf: data.csrfToken,
+        user: data.user,
+        headers: { ...originHeaders, Cookie: cookie, 'x-csrf-token': data.csrfToken },
+      };
+    };
+
+    const owner = await inviteAndAccept(
+      adminHeaders,
+      '/api/v1/auth/invitations',
+      { email: 'owner@htm-rbac.test', role: 'customer', organizationName: 'RBAC Atelier' },
+      'Brand Owner',
+      'OwnerPass123!',
+    );
+    const editor = await inviteAndAccept(
+      owner.headers,
+      '/api/v1/team/invitations',
+      { email: 'editor@htm-rbac.test', brandRole: 'editor' },
+      'Brand Editor',
+      'EditorPass123!',
+    );
+    const viewer = await inviteAndAccept(
+      owner.headers,
+      '/api/v1/team/invitations',
+      { email: 'viewer@htm-rbac.test', brandRole: 'viewer' },
+      'Brand Viewer',
+      'ViewerPass123!',
+    );
+    const staff = await inviteAndAccept(
+      adminHeaders,
+      '/api/v1/auth/invitations',
+      { email: 'staff@htm-rbac.test', role: 'staff', organizationName: 'RUN APPAREL' },
+      'RUN Staff',
+      'StaffPass123!',
+    );
+    const factory = await inviteAndAccept(
+      adminHeaders,
+      '/api/v1/auth/invitations',
+      { email: 'factory@htm-rbac.test', role: 'factory', organizationName: 'Partner Factory' },
+      'Factory User',
+      'FactoryPass123!',
+    );
+
+    const svgPayload = JSON.stringify({
+      fileName: 'htm-rbac-check.svg',
+      mimeType: 'image/svg+xml',
+      encoding: 'utf8',
+      contentBase64OrUtf8: '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>',
+    });
+
+    // Denied HTTP actors: brand viewer and factory must receive 403 and persist nothing
+    for (const [label, session] of [
+      ['brand viewer', viewer],
+      ['factory', factory],
+    ] as const) {
+      const res = await fetch(`${base}/api/v1/library/poms/htm-assets`, {
+        method: 'POST',
+        headers: session.headers,
+        body: svgPayload,
+      });
+      assert.equal(res.status, 403, `POST /api/v1/library/poms/htm-assets must return 403 for ${label}`);
+    }
+    assert.equal(await countLibraryAssetRows(), 0, 'Rejected HTTP uploads must leave 0 rows in library_assets');
+    assert.equal(listR2Objects().length, 0, 'Rejected HTTP uploads must leave 0 objects in R2');
+
+    // Allowed HTTP actors: brand owner, brand editor, internal staff, and internal admin receive 201
+    let ownerAssetId = '';
+    for (const [label, headers] of [
+      ['brand owner', owner.headers],
+      ['brand editor', editor.headers],
+      ['internal staff', staff.headers],
+      ['internal admin', adminHeaders],
+    ] as const) {
+      const res = await fetch(`${base}/api/v1/library/poms/htm-assets`, {
+        method: 'POST',
+        headers,
+        body: svgPayload,
+      });
+      assert.equal(res.status, 201, `POST /api/v1/library/poms/htm-assets must return 201 for ${label}`);
+      const json = (await res.json()) as { asset: LibraryAssetRecord };
+      if (label === 'brand owner') {
+        ownerAssetId = json.asset.id;
+      }
+    }
+    assert.equal(await countLibraryAssetRows(), 4, 'Allowed uploads must persist 4 library_assets rows');
+    assert.equal(listR2Objects().length, 4, 'Allowed uploads must persist 4 R2 objects');
+
+    // Read-only download for same-org viewer remains intact
+    const viewerDownload = await fetch(`${base}/api/v1/library/assets/${ownerAssetId}/download`, {
+      headers: { Cookie: viewer.cookie },
+    });
+    assert.equal(viewerDownload.status, 200, 'Brand viewer must still be able to download same-org library HTM assets');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close?.();

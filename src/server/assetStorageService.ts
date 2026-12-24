@@ -707,6 +707,19 @@ export class ProjectAssetStorageService {
       assetKind?: 'htm_sketch';
     },
   ): Promise<LibraryAssetRecord> {
+    if (!identityAccessService.canUploadLibraryAsset(actor)) {
+      if (actor?.userId && actor.organizationId) {
+        await this.recordAssetAudit({
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          organizationId: actor.organizationId,
+          action: 'asset.access_rejected',
+          summary: `Rejected unauthorized library asset upload attempt by ${actor.userId} (${actor.role})`,
+        });
+      }
+      throw new AuthorizationError('You do not have permission to upload brand library assets.');
+    }
+
     const allowedImageMimes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
     const { originalName, sanitizedName, extension } = validateAndSanitizeFileName(input.fileName);
     const mimeType = (input.mimeType ?? '').trim().toLowerCase();
