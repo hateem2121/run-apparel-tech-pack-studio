@@ -42,6 +42,7 @@ export interface ReviewSnapshotPanelsProps {
   siblingSubmissions: EnrichedSubmissionSummary[];
   feedbackItems: StructuredFeedbackItem[];
   pendingDrawingRef: DrawingFeedbackReference | null;
+  canPinFeedback?: boolean;
   onPinFeedback(input: PinFeedbackInput): void;
   onDownloadFrozenAsset(assetId: string): void;
 }
@@ -121,6 +122,7 @@ export function ReviewSnapshotPanels({
   siblingSubmissions,
   feedbackItems,
   pendingDrawingRef,
+  canPinFeedback = true,
   onPinFeedback,
   onDownloadFrozenAsset,
 }: ReviewSnapshotPanelsProps) {
@@ -380,6 +382,7 @@ export function ReviewSnapshotPanels({
                         size="small"
                         variant="quiet"
                         className="whitespace-nowrap"
+                        isDisabled={!canPinFeedback}
                         data-testid={`btn-pin-pom-${pom.pomCode}`}
                         aria-label={`Add feedback for ${pom.pomCode}`}
                         onPress={() =>
@@ -478,6 +481,7 @@ export function ReviewSnapshotPanels({
                         size="small"
                         variant="quiet"
                         className="whitespace-nowrap"
+                        isDisabled={!canPinFeedback}
                         data-testid={`btn-pin-bom-${bom.partCode}`}
                         aria-label={`Add feedback for ${bom.partCode}`}
                         onPress={() =>
@@ -548,6 +552,7 @@ export function ReviewSnapshotPanels({
                 <Button
                   size="small"
                   variant="quiet"
+                  isDisabled={!canPinFeedback}
                   onPress={() =>
                     onPinFeedback({
                       category: 'construction_instruction',
@@ -577,6 +582,7 @@ export function ReviewSnapshotPanels({
         onSelectDrawing={setActiveDrawingIdx}
         feedbackItems={feedbackItems}
         pendingDrawingRef={pendingDrawingRef}
+        canPinFeedback={canPinFeedback}
         onPinFeedback={onPinFeedback}
       />
     );
@@ -619,6 +625,7 @@ export function ReviewSnapshotPanels({
                   <Button
                     size="small"
                     variant="quiet"
+                    isDisabled={!canPinFeedback}
                     onPress={() =>
                       onPinFeedback({
                         category: 'general_technical_observation',
@@ -661,6 +668,7 @@ export function ReviewSnapshotPanels({
                   <Button
                     size="small"
                     variant="quiet"
+                    isDisabled={!canPinFeedback}
                     onPress={() =>
                       onPinFeedback({
                         category: 'artwork_placement',
@@ -712,6 +720,7 @@ export function ReviewSnapshotPanels({
                   <Button
                     size="small"
                     variant="quiet"
+                    isDisabled={!canPinFeedback}
                     onPress={() =>
                       onPinFeedback({
                         category: 'labeling_packaging',
@@ -752,6 +761,7 @@ export function ReviewSnapshotPanels({
                   <Button
                     size="small"
                     variant="quiet"
+                    isDisabled={!canPinFeedback}
                     onPress={() =>
                       onPinFeedback({
                         category: 'quality_requirement',
