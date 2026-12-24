@@ -53,7 +53,11 @@ export class DevelopmentBackupRecoveryService {
     workerUrl?: URL | string,
   ) {
     this.checkpointDir = checkpointDir || resolveStudioStorage().backups;
-    this.workerUrl = workerUrl ?? new URL('./devBackupWorker.ts', import.meta.url);
+    this.workerUrl =
+      workerUrl ??
+      (import.meta.url.endsWith('.ts')
+        ? new URL('./devBackupWorker.ts', import.meta.url)
+        : new URL('./devBackupWorker.js', import.meta.url));
   }
 
   private runWorker<T extends DevBackupWorkerResult & { ok: true }>(data: DevBackupWorkerData): Promise<T> {

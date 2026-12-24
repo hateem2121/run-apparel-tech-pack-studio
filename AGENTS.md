@@ -46,7 +46,7 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
 | `bun run check` | `biome ci --error-on-warnings .` | Run Biome CI check (lint, format, import organization) in strict mode |
 | `bun run typecheck` | `tsc --noEmit && node scripts/check-typography-tokens.mjs` | Run TypeScript type checking and typography token audit |
 | `bun run test` | `node --import tsx scripts/test-local.mjs` | Run the full unit/server test suite against an isolated temporary database |
-| `bun run build` | `vite build` | Build the production bundle |
+| `bun run build` | `vite build && node scripts/build-server.mjs` | Build the client (`dist/`) and standalone ESM server (`server.js`, `autoBackupWorker.js`, `devBackupWorker.js`) bundles |
 | `npm run test:e2e:fast` | `node scripts/test-e2e-fast.mjs` | Run fast local Playwright E2E tests (parallel-safe + serial specs) |
 
 Standard pre-completion sequence:
@@ -114,28 +114,31 @@ GitHub Actions and `npm run test:e2e:fast` share the spec partition manifest in 
   npx playwright show-report
   ```
 
-## Local Release Packaging & Checksum Verification
+## Local Release Packaging & Verification
 
-To build and verify the exact release archive and checksum manifest produced by `.github/workflows/release.yml`:
+To build, package, and run the exact checksum and extracted-archive startup smoke test executed by `.github/workflows/release.yml`:
 
 ```bash
-npm run build
-npm run release:package
-npm run release:verify
+bun run build
+bun run release:package
+bun run release:verify
 (cd release && sha256sum -c SHA256SUMS.txt)
 ```
 
 You can also specify an explicit release label (for example, to test a candidate tag before tagging):
 
 ```bash
-RELEASE_TAG=v0.1.0-rc.1 npm run release:package
+RELEASE_TAG=v0.1.0-rc.1 bun run release:package
 ```
 
-`scripts/package-release.mjs` packages `dist/`, `server.ts`, `migrations/`, `assets/`, `package.json`, and `bun.lock` into `release/run-apparel-tech-pack-studio-<tag>.tar.gz`, generates `release/SHA256SUMS.txt`, and immediately verifies the SHA-256 digest.
+- `bun run build` compiles the Vite SPA into `dist/` and bundles `server.ts`, `src/server/autoBackupWorker.ts`, and `src/server/devBackupWorker.ts` into standalone Node.js ESM files (`server.js`, `autoBackupWorker.js`, and `devBackupWorker.js`) via `scripts/build-server.mjs`.
+- `npm start` / `bun run start` runs `node server.js` directly on Node.js 24+ without `tsx` or TypeScript source files (`NODE_ENV=production` requires `TECHPACK_DATA_DIR` to be set).
+- `scripts/package-release.mjs` packages `dist/`, `server.js`, `autoBackupWorker.js`, `devBackupWorker.js`, `migrations/`, `assets/`, `package.json`, and `bun.lock` into `release/run-apparel-tech-pack-studio-<tag>.tar.gz`, generates `release/SHA256SUMS.txt`, and immediately verifies the SHA-256 digest.
+- `bun run release:verify` (`node scripts/package-release.mjs --verify`) verifies `SHA256SUMS.txt`, extracts the archive into an isolated temporary directory, runs `bun install --frozen-lockfile --production`, boots `node server.js` with `NODE_ENV=production` and an isolated `TECHPACK_DATA_DIR`, asserts HTTP 200 on `GET /api/v1/system/status` and `GET /`, shuts down cleanly, and removes temporary files.
 
 ## GitHub Release Pipeline (`.github/workflows/release.yml`)
 
-- **Tag push (`v*.*.*`)**: Calls the reusable `ci.yml`, `dead-code.yml`, `security.yml`, and `e2e.yml` workflows with caches disabled (`cache: false`), then runs `package` (`bun run build`, `bun run release:package`, `bun run release:verify`), uploads a version-and-run-scoped artifact, generates SLSA build provenance via `actions/attest`, and publishes the GitHub Release with the archive and `SHA256SUMS.txt`.
+- **Tag push (`v*.*.*`)**: Calls the reusable `ci.yml`, `dead-code.yml`, `security.yml`, and `e2e.yml` workflows with caches disabled (`cache: false`), then runs `package` (`bun run build`, `bun run release:package`, `bun run release:verify`, and `sha256sum -c SHA256SUMS.txt`), uploads a version-and-run-scoped artifact, generates SLSA build provenance via `actions/attest`, and publishes the GitHub Release with the archive and `SHA256SUMS.txt`.
 - **Manual dry run (`workflow_dispatch`)**: Runs the same reusable gates and `package` job with the supplied `release_label` input and uploads the release bundle artifact without publishing a GitHub Release.
 - Top-level workflow permissions are read-only (`contents: read`); write permissions (`contents: write`, `id-token: write`, `attestations: write`) are scoped exclusively to the `publish-release` job.
 

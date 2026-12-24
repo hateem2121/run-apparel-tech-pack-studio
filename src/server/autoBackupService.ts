@@ -375,7 +375,11 @@ export class AutoBackupService {
     this.hasCustomClock = Boolean(options.now);
     this.now = options.now ?? (() => new Date());
     this.log = options.log ?? ((line) => console.log(line));
-    this.workerUrl = options.workerUrl ?? new URL('./autoBackupWorker.ts', import.meta.url);
+    this.workerUrl =
+      options.workerUrl ??
+      (import.meta.url.endsWith('.ts')
+        ? new URL('./autoBackupWorker.ts', import.meta.url)
+        : new URL('./autoBackupWorker.js', import.meta.url));
   }
 
   get directory(): string {

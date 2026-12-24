@@ -9,7 +9,6 @@ import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { createServer as createViteServer } from 'vite';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
@@ -2808,6 +2807,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const disableHmr = process.env.TECHPACK_DISABLE_HMR === '1' || process.env.TECHPACK_DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
