@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
-import { Worker } from 'node:worker_threads';
+import type { Worker } from 'node:worker_threads';
 import { migrateProjectSchema, TechPackProjectSchema } from '../domain/schemas';
 import type { AutoBackupWorkerData, AutoBackupWorkerResult } from './autoBackupWorker';
+import { pathExists, removeSqliteFile, runWorkerTask, sha256FileSync } from './backupWorkerUtils';
 import { SqliteTechPackStore } from './sqliteRepository';
 
 /**
@@ -92,10 +93,6 @@ export interface AutoBackupSummary {
   files: number;
   sizeBytes: number;
   problems: string[];
-}
-
-function sha256File(filePath: string): string {
-  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
 function pad(value: number, width = 2): string {
@@ -219,72 +216,6 @@ export async function pruneAsync(
   return removed;
 }
 
-async function pathExists(filePath: string): Promise<boolean> {
-  try {
-    await fs.promises.access(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Inherits `process.execArgv` (e.g. `--import tsx` or tsx preflight/loader flags) while filtering out
- * CLI flags that Node.js forbids in worker threads (`--test*`, `-e`/`--eval`, `-p`/`--print`).
- */
-export function workerExecArgv(): string[] {
-  const valueFlags = new Set([
-    '--import',
-    '--loader',
-    '--experimental-loader',
-    '--require',
-    '-r',
-    '--conditions',
-    '-C',
-    '--experimental-specifier-resolution',
-  ]);
-  const booleanFlags = new Set(['--no-warnings', '--experimental-sqlite', '--no-experimental-sqlite']);
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const argv = process.execArgv;
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (booleanFlags.has(arg)) {
-      if (!seen.has(arg)) {
-        seen.add(arg);
-        out.push(arg);
-      }
-      continue;
-    }
-    const eqIdx = arg.indexOf('=');
-    if (eqIdx > 0) {
-      const flag = arg.slice(0, eqIdx);
-      const val = arg.slice(eqIdx + 1);
-      if (valueFlags.has(flag) && val) {
-        const key = `${flag}=${val}`;
-        if (!seen.has(key)) {
-          seen.add(key);
-          out.push(key);
-        }
-      }
-      continue;
-    }
-    if (valueFlags.has(arg) && i + 1 < argv.length) {
-      const val = argv[++i];
-      const key = `${arg}=${val}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        out.push(arg, val);
-      }
-    }
-  }
-  return out;
-}
-
-export function removeSqliteFile(filePath: string): void {
-  for (const suffix of ['', '-wal', '-shm', '-journal']) fs.rmSync(`${filePath}${suffix}`, { force: true });
-}
-
 export function createEmptyRestoreReport(checkedAtIso?: string): RestoreCheckReport {
   return {
     passed: false,
@@ -403,7 +334,7 @@ export function testRestoreBackup(folder: string, files: readonly BackupFileEntr
 
     for (const file of files) {
       const stored = path.join(folder, 'files', file.path);
-      if (!fs.existsSync(stored) || sha256File(stored) !== file.sha256Hex) report.fileMismatches.push(file.path);
+      if (!fs.existsSync(stored) || sha256FileSync(stored) !== file.sha256Hex) report.fileMismatches.push(file.path);
       else report.filesVerified++;
     }
   } catch (error) {
@@ -463,43 +394,23 @@ export class AutoBackupService {
     }
   }
 
-  private runWorker(
+  private async runWorker(
     data: AutoBackupWorkerData,
   ): Promise<{ manifest: AutoBackupManifest; summaries: AutoBackupSummary[] }> {
-    return new Promise((resolve, reject) => {
-      const worker = new Worker(this.workerUrl, {
-        workerData: data,
-        execArgv: workerExecArgv(),
-      });
-      this.activeWorker = worker;
-      let settled = false;
-
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
-        if (this.activeWorker === worker) this.activeWorker = null;
-        fn();
-      };
-
-      worker.once('message', (result: AutoBackupWorkerResult) => {
-        if (result?.ok) {
-          finish(() => resolve({ manifest: result.manifest, summaries: result.summaries }));
-        } else {
-          const err = new Error(result?.error?.message ?? 'Backup worker failed without a message');
-          if (result?.error?.stack) err.stack = result.error.stack;
-          finish(() => reject(err));
-        }
-      });
-
-      worker.once('error', (error) => {
-        finish(() => reject(error));
-      });
-
-      worker.once('exit', (code) => {
-        if (settled) return;
-        finish(() => reject(new Error(`Backup worker exited unexpectedly with code ${code}`)));
-      });
-    });
+    const result = await runWorkerTask<AutoBackupWorkerData, Extract<AutoBackupWorkerResult, { ok: true }>>(
+      this.workerUrl,
+      data,
+      {
+        workerLabel: 'Backup worker',
+        onWorkerStart: (worker) => {
+          this.activeWorker = worker;
+        },
+        onWorkerSettled: (worker) => {
+          if (this.activeWorker === worker) this.activeWorker = null;
+        },
+      },
+    );
+    return { manifest: result.manifest, summaries: result.summaries };
   }
 
   private async createBackup(reason: BackupReason): Promise<AutoBackupManifest> {
