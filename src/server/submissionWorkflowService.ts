@@ -1225,7 +1225,7 @@ export class SubmissionWorkflowService {
                   asset_category, is_submission_shared, deleted_at
            FROM project_assets
            WHERE project_id = ? AND deleted_at IS NULL
-           ORDER BY created_at ASC`,
+           ORDER BY created_at ASC, file_name ASC, id ASC`,
         )
         .bind(projectId)
         .all<{

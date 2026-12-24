@@ -1276,14 +1276,12 @@ test('Library where-used, update, archive, and propagation avoid redundant queri
       }
     }
 
-    // 6. Unauthorized actor (brand viewer): skips all projects with reason 'unauthorized' and 0 payload_json reads
+    // 6. Unauthorized actor (brand viewer): rejected upfront with AuthorizationError and 0 payload_json reads
     recordedQueries = [];
-    const viewerProp = await store.propagateLibraryItem(viewerActor, libFabric.id, { itemType: 'material' });
-    assert.equal(viewerProp.updatedProjectIds.length, 0);
-    assert.equal(viewerProp.skippedProjects.length, 4);
-    for (const skipped of viewerProp.skippedProjects) {
-      assert.equal(skipped.reason, 'unauthorized');
-    }
+    await assert.rejects(
+      () => store.propagateLibraryItem(viewerActor, libFabric.id, { itemType: 'material' }),
+      /Viewer accounts cannot propagate/i,
+    );
     assert.equal(countPayloadJsonReads().length, 0, 'Unauthorized propagation must read 0 payload_json rows');
   } finally {
     rawDriver.close();

@@ -125,7 +125,10 @@ test('ReviewDrawingOverlay renders on a #FAF9F6 paper mat with paper-safe dark i
   const source = fs.readFileSync(path.resolve('src/ui/review/ReviewDrawingOverlay.tsx'), 'utf8');
 
   // SVG canvas and backdrop rect stay on light paper with a semantic border in every theme.
-  assert.match(source, /data-testid="review-drawing-overlay-svg"\s+className="[^"]*border border-line bg-\[#FAF9F6\]"/);
+  assert.match(
+    source,
+    /data-testid="review-drawing-overlay-svg"\s+className=(?:"|\{`)[^"`]*border border-line bg-\[#FAF9F6\]/,
+  );
   assert.match(source, /<rect x=\{0\} y=\{0\} width=\{artWidth\} height=\{artHeight\} fill="#FAF9F6" \/>/);
   assert.doesNotMatch(source, /fill="var\(--color-raised\)"/);
 

@@ -251,6 +251,7 @@ interface PreResolvedPdfPublishContext {
   revisions?: ExportRevisionMetadata[];
   assetsById?: Map<string, PreResolvedPdfAssetRow>;
   factoryOverlay?: FactoryEngineeringOverlay | null;
+  careSymbolPack?: WorkspaceCareSymbolPack | null;
 }
 
 type SubmissionSummaryRow = {
@@ -1471,6 +1472,20 @@ export class SqliteTechPackStore
           continue;
         }
 
+        if (filter.season && filter.season !== 'all') {
+          const wantedSeason = filter.season.trim().toLowerCase();
+          if (summary.style.seasonOrCollection.trim().toLowerCase() !== wantedSeason) {
+            continue;
+          }
+        }
+
+        if (filter.tag && filter.tag !== 'all') {
+          const wantedTag = filter.tag.trim().toLowerCase();
+          if (!summary.organization.tags.some((t) => t.trim().toLowerCase() === wantedTag)) {
+            continue;
+          }
+        }
+
         if (filter.onlyFavorites && !summary.organization.isFavorite) {
           continue;
         }
@@ -1510,10 +1525,31 @@ export class SqliteTechPackStore
     }
 
     const sortBy = filter?.sortBy ?? 'updated_desc';
+    const stageRank: Record<ProjectLifecycleState, number> = {
+      draft: 0,
+      in_progress: 1,
+      submitted: 2,
+      reviewed: 3,
+      archived: 4,
+    };
     entries.sort((a, b) => {
       if (sortBy === 'updated_asc') return a.updatedAt.localeCompare(b.updatedAt);
       if (sortBy === 'name_asc') return a.style.styleName.localeCompare(b.style.styleName);
       if (sortBy === 'code_asc') return a.style.styleCode.localeCompare(b.style.styleCode);
+      if (sortBy === 'season_asc') {
+        const sa = a.style.seasonOrCollection.trim();
+        const sb = b.style.seasonOrCollection.trim();
+        if (sa && !sb) return -1;
+        if (!sa && sb) return 1;
+        const cmp = sa.localeCompare(sb, undefined, { sensitivity: 'base' });
+        if (cmp !== 0) return cmp;
+        return a.style.styleName.localeCompare(b.style.styleName);
+      }
+      if (sortBy === 'status_asc') {
+        const diff = stageRank[a.lifecycleState] - stageRank[b.lifecycleState];
+        if (diff !== 0) return diff;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      }
       return b.updatedAt.localeCompare(a.updatedAt);
     });
 
@@ -6995,6 +7031,53 @@ export class SqliteTechPackStore
       }
     }
 
+    // 6. Batch-load workspace_care_symbol_packs once per unique organization
+    const orgIds = Array.from(
+      new Set(entries.map((e) => e.workingProject.organizationId).filter((id): id is string => Boolean(id))),
+    );
+    const careSymbolPackByOrgId = new Map<string, WorkspaceCareSymbolPack | null>();
+    if (orgIds.length > 0) {
+      const orgPlaceholders = orgIds.map(() => '?').join(', ');
+      const careRows = await this.driver
+        .prepare(
+          `SELECT organization_id, pack_name, license_holder, license_reference, license_confirmed,
+                  active_source, glyphs_json, uploaded_by_user_id, updated_at
+           FROM workspace_care_symbol_packs WHERE organization_id IN (${orgPlaceholders})`,
+        )
+        .bind(...orgIds)
+        .all<{
+          organization_id: string;
+          pack_name: string;
+          license_holder: string;
+          license_reference: string;
+          license_confirmed: number;
+          active_source: string;
+          glyphs_json: string;
+          uploaded_by_user_id: string;
+          updated_at: string;
+        }>();
+      for (const row of careRows) {
+        try {
+          careSymbolPackByOrgId.set(
+            row.organization_id,
+            WorkspaceCareSymbolPackSchema.parse({
+              organizationId: row.organization_id,
+              packName: row.pack_name,
+              licenseHolder: row.license_holder,
+              licenseReference: row.license_reference,
+              licenseConfirmed: row.license_confirmed === 1,
+              activeSource: row.active_source,
+              glyphs: JSON.parse(row.glyphs_json || '{}'),
+              uploadedByUserId: row.uploaded_by_user_id,
+              updatedAt: row.updated_at,
+            }),
+          );
+        } catch {
+          careSymbolPackByOrgId.set(row.organization_id, null);
+        }
+      }
+    }
+
     for (const entry of entries) {
       preResolvedByProjectId.set(entry.project.id, {
         rawLiveProject: entry.workingProject,
@@ -7011,6 +7094,7 @@ export class SqliteTechPackStore
         revisions: revisionsByProjectId.get(entry.project.id) ?? [],
         assetsById,
         factoryOverlay: entry.factoryOverlay,
+        careSymbolPack: careSymbolPackByOrgId.get(entry.workingProject.organizationId) ?? null,
       });
     }
 
@@ -7655,7 +7739,10 @@ export class SqliteTechPackStore
 
       const publicBaseUrl = (process.env.STUDIO_PUBLIC_URL || 'https://studio.wear-run.com').replace(/\/+$/, '');
       const verificationQrUrl = `${publicBaseUrl}/?project=${encodeURIComponent(projectId)}&rev=${capturedSnapshot.project.revisionNumber}`;
-      const careSymbolPack = await this.readWorkspaceCareSymbolPackByOrg(rawLiveProject.organizationId);
+      const careSymbolPack =
+        preResolved && 'careSymbolPack' in preResolved
+          ? (preResolved.careSymbolPack ?? null)
+          : await this.readWorkspaceCareSymbolPackByOrg(rawLiveProject.organizationId);
 
       const mergedResolvedAssets = {
         ...(resolvedAssets ?? {}),

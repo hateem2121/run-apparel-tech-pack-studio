@@ -2485,7 +2485,7 @@ test('Submission asset freezing uses bounded R2 concurrency, preserves determini
       .prepare(
         `SELECT id, r2_object_key FROM project_assets
          WHERE project_id = ? AND is_submission_shared = 1 AND deleted_at IS NULL
-         ORDER BY created_at ASC`,
+         ORDER BY created_at ASC, file_name ASC, id ASC`,
       )
       .bind(project.id)
       .all<{ id: string; r2_object_key: string }>();
@@ -2590,7 +2590,7 @@ test('Submission asset freeze partial failure settles in-flight puts, rolls back
       .prepare(
         `SELECT id, r2_object_key FROM project_assets
          WHERE project_id = ? AND is_submission_shared = 1 AND deleted_at IS NULL
-         ORDER BY created_at ASC`,
+         ORDER BY created_at ASC, file_name ASC, id ASC`,
       )
       .bind(project.id)
       .all<{ id: string; r2_object_key: string }>();

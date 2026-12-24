@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { techPackApiClient } from '../services/apiClient.ts';
+import { isAbortError } from '../ui/editor/library/useLibraryListLoader.ts';
 import {
   isTypingMaterialSearchOnly,
   MATERIAL_LIBRARY_SEARCH_DEBOUNCE_MS,
   type MaterialLibraryListFilter,
 } from '../ui/editor/materials/MaterialLibraryDrawer.tsx';
 import {
-  isAbortError,
   isTypingPomSearchOnly,
   POM_LIBRARY_SEARCH_DEBOUNCE_MS,
   type PomLibraryListFilter,

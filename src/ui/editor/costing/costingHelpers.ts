@@ -63,6 +63,7 @@ export function parseNonNegativeNumber(text: string): number | null {
   return 'value' in parsed ? parsed.value : null;
 }
 
+/** @testonly */
 export function parseSignedNumber(text: string): number | null {
   const parsed = validateCostingNumber(text, { allowNegative: true });
   return 'value' in parsed ? parsed.value : null;

@@ -203,7 +203,8 @@ test('shouldIgnoreHelpHotkey requires Ctrl/Cmd with / or ? and suppresses inside
   );
   assert.equal(
     shouldIgnoreHelpHotkey({
-      key: '?',
+      key: '/',
+      ctrlKey: true,
       target: { ...nonEditableTarget, tagName: 'INPUT', type: 'checkbox' },
     }),
     false,

@@ -929,6 +929,7 @@ test('Brand POM Library enforces write RBAC: blocks viewer, factory, and inactiv
     NODE_ENV: 'production',
     ALLOW_DEV_AUTH_FIXTURES: 'false',
     ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-pom-rbac-secret-1234',
+    PUBLIC_APP_URL: 'https://studio.wear-run.example',
   };
   const accountSvc = new AccountSessionService(driver, { env });
   const app = createTechPackExpressApp({

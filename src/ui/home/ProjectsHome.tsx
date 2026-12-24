@@ -676,22 +676,26 @@ export function ProjectsHome(props: ProjectsHomeProps) {
                         </Button>
                       }
                     >
-                      {canMutateAnySelected && (
-                        <>
-                          <MenuItem id="move-folder" textValue="Move to folder">
-                            Move to folder
-                          </MenuItem>
-                          <MenuItem id="set-stage" textValue="Set stage">
-                            Set stage
-                          </MenuItem>
-                          <MenuItem id="season-tags" textValue="Edit season & tags">
-                            Edit season &amp; tags
-                          </MenuItem>
-                          <MenuItem id="archive" textValue={allSelectedArchived ? 'Restore' : 'Archive'}>
-                            {allSelectedArchived ? 'Restore' : 'Archive'}
-                          </MenuItem>
-                        </>
-                      )}
+                      {canMutateAnySelected
+                        ? [
+                            <MenuItem key="move-folder" id="move-folder" textValue="Move to folder">
+                              Move to folder
+                            </MenuItem>,
+                            <MenuItem key="set-stage" id="set-stage" textValue="Set stage">
+                              Set stage
+                            </MenuItem>,
+                            <MenuItem key="season-tags" id="season-tags" textValue="Edit season & tags">
+                              Edit season &amp; tags
+                            </MenuItem>,
+                            <MenuItem
+                              key="archive"
+                              id="archive"
+                              textValue={allSelectedArchived ? 'Restore' : 'Archive'}
+                            >
+                              {allSelectedArchived ? 'Restore' : 'Archive'}
+                            </MenuItem>,
+                          ]
+                        : null}
                       <MenuItem id="line-sheet" textValue="Line sheet PDF">
                         <FileText aria-hidden className="size-4 shrink-0" />
                         Line sheet PDF

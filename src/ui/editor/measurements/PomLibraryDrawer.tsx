@@ -30,11 +30,9 @@ import {
 } from '../library/LibraryDrawerShell';
 import { LibrarySearchToolbar } from '../library/LibrarySearchToolbar';
 import { LibraryWhereUsedPanel } from '../library/LibraryWhereUsedPanel';
-import { isAbortError, useLibraryListLoader } from '../library/useLibraryListLoader';
+import { useLibraryListLoader } from '../library/useLibraryListLoader';
 import { useLibraryPropagation } from '../library/useLibraryPropagation';
 import { DIMENSION_TYPE_LABELS, GRADING_METHOD_LABELS, GRADING_METHOD_SHORT_LABELS } from './measurementTableHelpers';
-
-export { isAbortError };
 
 export type PomLibraryDrawerProps = {
   isOpen: boolean;

@@ -199,6 +199,7 @@ function verifyStripeWebhookSignature(
 
 /**
  * Generates a valid Stripe `stripe-signature` header for tests and local verification.
+ * @testonly
  */
 export function signStripeWebhookPayload(
   rawBody: string | Buffer,
