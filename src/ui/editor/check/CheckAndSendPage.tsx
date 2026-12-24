@@ -25,15 +25,9 @@ import {
   submissionStateShortLabel,
   submissionStatusTone,
 } from './checkHelpers';
-import {
-  CHANGE_KIND_LABELS,
-  COMPARISON_SECTION_LABELS,
-  changeKindTone,
-  formatCompareFieldLabel,
-  formatCompareValue,
-  formatRevisionLabel,
-} from './compareHelpers';
+import { COMPARISON_SECTION_LABELS, formatRevisionLabel } from './compareHelpers';
 import { FactorySharingPanel } from './FactorySharingPanel';
+import { RevisionDiffEntry } from './RevisionDiffEntry';
 import { SendForReviewDialog } from './SendForReviewDialog';
 import { SubmissionDetailSheet } from './SubmissionDetailSheet';
 
@@ -97,6 +91,7 @@ export function CheckAndSendPage({
   );
   const [showComparison, setShowComparison] = useState(false);
   const [comparisonPair, setComparisonPair] = useState<{ baseRef: string; targetRef: string } | null>(null);
+  const [comparisonFocusRequestKey, setComparisonFocusRequestKey] = useState(0);
   const compareWrapRef = useRef<HTMLSpanElement>(null);
 
   const baseId = useId();
@@ -251,6 +246,7 @@ export function CheckAndSendPage({
   const openComparisonWithPair = (nextBaseRef: string, nextTargetRef: string) => {
     setComparisonPair({ baseRef: nextBaseRef, targetRef: nextTargetRef });
     setShowComparison(true);
+    setComparisonFocusRequestKey((n) => n + 1);
     requestAnimationFrame(() => {
       document.getElementById('customer-submission-comparison')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
@@ -472,6 +468,7 @@ export function CheckAndSendPage({
           initialBaseRef={comparisonPair?.baseRef}
           initialTargetRef={comparisonPair?.targetRef}
           panelId="customer-submission-comparison"
+          focusRequestKey={comparisonFocusRequestKey}
           onClose={() => {
             setShowComparison(false);
             compareWrapRef.current?.querySelector('button')?.focus();
@@ -739,6 +736,7 @@ export function CheckAndSendPage({
                   <Button
                     size="small"
                     variant="quiet"
+                    aria-label={`${CHECK_SEND.compareVersionAction} ${rev.revisionLabel} (Rev #${rev.revisionNumber})`}
                     data-testid={`btn-compare-revision-${rev.revisionNumber}`}
                     onPress={() => openComparisonWithPair(`revision:${rev.id}`, 'draft')}
                   >
@@ -748,6 +746,7 @@ export function CheckAndSendPage({
                   {!isReadOnly && (
                     <Button
                       size="small"
+                      aria-label={`Restore ${rev.revisionLabel} (Rev #${rev.revisionNumber})`}
                       data-testid={`btn-restore-revision-${rev.revisionNumber}`}
                       onPress={() => {
                         setRestoreError(null);
@@ -805,7 +804,7 @@ export function CheckAndSendPage({
             {/* Rollback Diff Preview */}
             <div data-testid="restore-diff-preview" className="flex flex-col gap-3 rounded-card bg-wash p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h4 className="text-label font-semibold text-text">{CHECK_SEND.restorePreviewHeading}</h4>
+                <h3 className="text-label font-semibold text-text">{CHECK_SEND.restorePreviewHeading}</h3>
                 {restorePreviewReport && (
                   <span className="font-mono text-meta text-muted tabular-nums">
                     {restorePreviewReport.summaryCounts.totalChanges}{' '}
@@ -864,37 +863,7 @@ export function CheckAndSendPage({
                             const seenCount = seenKeys.get(baseEntryKey) ?? 0;
                             seenKeys.set(baseEntryKey, seenCount + 1);
                             const uniqueKey = seenCount === 0 ? baseEntryKey : `${baseEntryKey}-${seenCount}`;
-                            return (
-                              <li
-                                key={uniqueKey}
-                                className="flex flex-col gap-1 rounded-card bg-wash p-3 [overflow-wrap:anywhere]"
-                              >
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <StatusChip tone={changeKindTone(entry.changeKind)}>
-                                    {CHANGE_KIND_LABELS[entry.changeKind]}
-                                  </StatusChip>
-                                  {entry.unitMismatchWarning && (
-                                    <StatusChip tone="warning">{COMPARE_VIEW.unitChanged}</StatusChip>
-                                  )}
-                                  <span className="text-label font-semibold text-text">
-                                    {entry.entityCode ? `${entry.entityCode} · ` : ''}
-                                    {entry.entityLabel}
-                                  </span>
-                                </div>
-                                <span className="text-meta text-muted">{formatCompareFieldLabel(entry.fieldPath)}</span>
-                                <div className="font-mono text-meta text-text tabular-nums">
-                                  <span className="text-muted line-through">
-                                    {formatCompareValue(entry.fieldPath, entry.previousValue, entry.previousUnit)}
-                                  </span>
-                                  {' → '}
-                                  <span className="font-semibold">
-                                    {entry.changeKind === 'removed'
-                                      ? 'Removed'
-                                      : formatCompareValue(entry.fieldPath, entry.currentValue, entry.currentUnit)}
-                                  </span>
-                                </div>
-                              </li>
-                            );
+                            return <RevisionDiffEntry key={uniqueKey} entry={entry} layout="compact" />;
                           })}
                         </ul>
                         {items.length > INITIAL_RESTORE_SECTION_ITEMS && (

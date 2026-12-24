@@ -300,7 +300,7 @@ export function PdfSettingsPanel({
 
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4" data-testid="pdf-automated-changelog-card">
             <div className="flex flex-col gap-0.5">
-              <h4 className="text-label font-bold text-text">{PDF_STUDIO.changelogHeading}</h4>
+              <h3 className="text-label font-bold text-text">{PDF_STUDIO.changelogHeading}</h3>
               <p className="text-label text-muted">{PDF_STUDIO.changelogHelp}</p>
             </div>
             {(() => {
@@ -441,7 +441,7 @@ export function PdfSettingsPanel({
         <div className="flex flex-col gap-4 pt-1">
           {PDF_SECTION_GROUPS.map((group) => (
             <div key={group.name} className="flex flex-col gap-2 rounded-card bg-surface p-4">
-              <h4 className="text-label font-bold text-text">{group.name}</h4>
+              <h3 className="text-label font-bold text-text">{group.name}</h3>
               <div className="flex flex-col gap-2">
                 {group.items.map(({ value: sectionId, label }) => {
                   const found = sectionById.get(sectionId);

@@ -157,7 +157,7 @@ test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-
   await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(settingsDialog).toBeHidden();
 
-  // 4. Readiness trigger reconciles missing count and opens grouped panel
+  // 4. Readiness trigger reconciles missing count, opens grouped panel, and Close restores focus to trigger
   if (expectedMissing > 0) {
     const trigger = page.getByTestId('pdf-readiness-trigger');
     await expect(trigger).toBeVisible();
@@ -166,6 +166,11 @@ test('factory PDF studio keeps canvas above 800px fold, tabs and toolbar single-
     const panel = page.getByTestId('pdf-export-warnings-banner');
     await expect(panel).toBeVisible();
     await expect(panel).toContainText(`Missing in pack (${expectedMissing} missing)`);
+    const closeBtn = panel.getByRole('button', { name: 'Close', exact: true });
+    await closeBtn.focus();
+    await closeBtn.press('Enter');
+    await expect(panel).toBeHidden();
+    await expect(trigger).toBeFocused();
   }
 });
 
@@ -297,6 +302,11 @@ test('factory PDF studio prints settings grouped under the seven step names, swi
   const settingsDialog = page.getByRole('dialog');
   await expect(settingsDialog).toBeVisible();
 
+  // Verify Automated changelog heading renders as h3 (no skipped heading level)
+  await expect(
+    settingsDialog.getByRole('heading', { level: 3, name: 'Automated changelog', exact: true }),
+  ).toBeVisible();
+
   // Verify Drawing views to print checkbox group uses native fieldset + legend
   await expect(settingsDialog.getByRole('group', { name: 'Drawing views to print' })).toBeVisible();
 
@@ -304,11 +314,15 @@ test('factory PDF studio prints settings grouped under the seven step names, swi
   await settingsDialog.getByRole('tab', { name: 'Brand', exact: true }).click();
   await expect(settingsDialog.getByRole('group', { name: 'Top and bottom bars' })).toBeVisible();
 
-  // Open Sections tab inside Print settings and verify shared 7-step group names
+  // Open Sections tab inside Print settings and verify shared 7-step group names render as h3
   await settingsDialog.getByRole('tab', { name: 'Sections', exact: true }).click();
-  await expect(settingsDialog).toContainText('Style and sizes');
-  await expect(settingsDialog).toContainText('Measurements (POM)');
-  await expect(settingsDialog).toContainText('Materials (BOM) and colours');
+  await expect(settingsDialog.getByRole('heading', { level: 3, name: 'Style and sizes', exact: true })).toBeVisible();
+  await expect(
+    settingsDialog.getByRole('heading', { level: 3, name: 'Measurements (POM)', exact: true }),
+  ).toBeVisible();
+  await expect(
+    settingsDialog.getByRole('heading', { level: 3, name: 'Materials (BOM) and colours', exact: true }),
+  ).toBeVisible();
 
   await settingsDialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(settingsDialog).toBeHidden();
