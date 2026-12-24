@@ -38,6 +38,12 @@ test.describe('route titles, main focus, unauthorized h1, and save focus', () =>
     await expect(page).toHaveTitle(`Review queue - ${STUDIO_TITLE}`);
     await expect(page.locator('#main-content')).toBeFocused();
 
+    // Navigate to Admin tools -> Manage access
+    await header.getByRole('button', { name: 'Admin tools' }).click();
+    await page.getByRole('menuitem', { name: 'Manage access' }).click();
+    await expect(page).toHaveTitle(`Manage access - ${STUDIO_TITLE}`);
+    await expect(page.locator('#main-content')).toBeFocused();
+
     // Navigate to Admin tools -> System status
     await header.getByRole('button', { name: 'Admin tools' }).click();
     await page.getByRole('menuitem', { name: 'System status' }).click();
@@ -84,6 +90,15 @@ test.describe('route titles, main focus, unauthorized h1, and save focus', () =>
       await expect(h1s).toHaveText('Staff access required');
       expect(await axeViolations(page)).toEqual([]);
     }
+
+    await page.goto('/?view=access');
+    await page.getByRole('banner').waitFor();
+    await page.waitForLoadState('networkidle');
+    await expect(page).toHaveTitle(`Administrator access required - ${STUDIO_TITLE}`);
+    const accessH1s = page.locator('h1');
+    await expect(accessH1s).toHaveCount(1);
+    await expect(accessH1s).toHaveText('Administrator access required');
+    expect(await axeViolations(page)).toEqual([]);
   });
 
   test('Ctrl+S in ProjectWorkspace flushes, saves, and keeps focus on the active input', async ({ page }) => {

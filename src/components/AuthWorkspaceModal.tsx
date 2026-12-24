@@ -3,38 +3,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Heading } from 'react-aria-components';
 import type { WorkspaceRole } from '../domain/schemas';
 import { ApiRequestError, techPackApiClient } from '../services/apiClient';
-import type {
-  AccountProfileRecord,
-  ActiveSessionSummary,
-  ActorIdentity,
-  DevOutboxEmailRecord,
-  InvitationRecord,
-} from '../services/contracts';
+import type { ActiveSessionSummary, ActorIdentity } from '../services/contracts';
 import { Button } from '../ui/components/Button';
 import { Dialog } from '../ui/components/Dialog';
 import { StatusMessage } from '../ui/components/StatusMessage';
 import { SupportFallback } from '../ui/shell/SupportFallback';
 
-type AccessSection = 'invitations' | 'accounts' | 'test_inbox';
-
-const accessSections: Array<{ id: AccessSection; label: string }> = [
-  { id: 'invitations', label: 'Invitations' },
-  { id: 'accounts', label: 'Accounts' },
-  { id: 'test_inbox', label: 'Test inbox' },
-];
-
-function roleName(role: WorkspaceRole): string {
-  if (role === 'admin') return 'Administrator';
-  if (role === 'staff') return 'RUN APPAREL staff';
-  if (role === 'factory') return 'Factory partner';
-  return 'Customer';
-}
-
-export type AuthModalTab = 'profile' | 'login' | 'accept_invite' | 'recovery' | 'bootstrap' | 'admin_console';
+export type AuthModalTab = 'profile' | 'login' | 'accept_invite' | 'recovery' | 'bootstrap';
 
 interface AuthWorkspaceModalProps {
   isOpen: boolean;
   initialTab?: AuthModalTab;
+  initialInviteToken?: string;
+  initialRecoveryEmail?: string;
+  initialRecoveryToken?: string;
   actor: ActorIdentity | null;
   authMode: 'session_cookie' | 'development_fixture_preview' | 'unauthenticated';
   emailDeliveryMode: 'email' | 'development_outbox' | 'unavailable';
@@ -50,6 +32,9 @@ interface AuthWorkspaceModalProps {
 export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
   isOpen,
   initialTab = 'profile',
+  initialInviteToken,
+  initialRecoveryEmail,
+  initialRecoveryToken,
   actor,
   authMode,
   emailDeliveryMode,
@@ -101,24 +86,6 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
   const signedIn = authMode === 'session_cookie';
   const accountField = 'mt-1 block min-h-11 w-full rounded-lg border border-line-control bg-raised px-3 py-2 text-sm';
 
-  // Admin Governance state
-  const [newInviteEmail, setNewInviteEmail] = useState('');
-  const [newInviteRole, setNewInviteRole] = useState<WorkspaceRole>('customer');
-  const [newInviteOrgId, setNewInviteOrgId] = useState('');
-  const [newInviteOrgName, setNewInviteOrgName] = useState('');
-  const [customerWorkspaces, setCustomerWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
-  const [factoryWorkspaces, setFactoryWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
-  const [newInviteHours, setNewInviteHours] = useState(48);
-  const [lastIssuedTokenPreview, setLastIssuedTokenPreview] = useState<string | null>(null);
-  const [invitationsList, setInvitationsList] = useState<InvitationRecord[]>([]);
-  const [usersList, setUsersList] = useState<AccountProfileRecord[]>([]);
-  const [outboxMessages, setOutboxMessages] = useState<DevOutboxEmailRecord[]>([]);
-  const [accessSection, setAccessSection] = useState<AccessSection>('invitations');
-  const [accessSearch, setAccessSearch] = useState('');
-  const [accessLoading, setAccessLoading] = useState(false);
-  const [accessFailures, setAccessFailures] = useState<AccessSection[]>([]);
-  const accessRequest = useRef(0);
-
   const actorUserId = actor?.userId;
   const actorUserIdRef = useRef(actorUserId);
   actorUserIdRef.current = actorUserId;
@@ -136,42 +103,46 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
     }
   }, [actorUserId]);
 
-  const refreshAdminConsoleData = useCallback(async () => {
-    const requestActorId = actorUserId;
-    const request = ++accessRequest.current;
-    setAccessLoading(true);
-    setAccessFailures([]);
-    const [invitations, users, workspaces, factories, outbox] = await Promise.allSettled([
-      techPackApiClient.listInvitations(),
-      techPackApiClient.listUsers(),
-      techPackApiClient.listCustomerWorkspaces(),
-      techPackApiClient.listFactoryWorkspaces(),
-      emailDeliveryMode === 'development_outbox'
-        ? techPackApiClient.listDevEmailOutbox()
-        : Promise.resolve({ messages: [] }),
-    ]);
-    if (request !== accessRequest.current || actorUserIdRef.current !== requestActorId) return;
-    const failed: AccessSection[] = [];
-    if (invitations.status === 'fulfilled') setInvitationsList(invitations.value.invitations);
-    if (workspaces.status === 'fulfilled') setCustomerWorkspaces(workspaces.value.workspaces);
-    if (factories.status === 'fulfilled') setFactoryWorkspaces(factories.value.workspaces);
-    if (invitations.status === 'rejected' || workspaces.status === 'rejected' || factories.status === 'rejected') {
-      failed.push('invitations');
+  const inspectInvitationToken = useCallback(async (tokenToInspect: string) => {
+    if (!tokenToInspect.trim()) return;
+    setInspectedInvite(null);
+    setBusy(true);
+    setStatusBanner(null);
+    try {
+      const res = await techPackApiClient.inspectInvitation(tokenToInspect.trim());
+      setInspectedInvite(res.invitation);
+      if (res.invitation.status !== 'pending') {
+        setStatusBanner({
+          type: 'error',
+          text: `This invitation is ${res.invitation.status}. Ask your workspace administrator for a new invitation if you still need access.`,
+        });
+      }
+    } catch (err) {
+      setInspectedInvite(null);
+      setStatusBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Invalid invitation token.',
+      });
+    } finally {
+      setBusy(false);
     }
-    if (users.status === 'fulfilled') setUsersList(users.value.users);
-    else failed.push('accounts');
-    if (outbox.status === 'fulfilled') setOutboxMessages(outbox.value.messages);
-    else failed.push('test_inbox');
-    setAccessFailures(failed);
-    setAccessLoading(false);
-  }, [actorUserId, emailDeliveryMode]);
+  }, []);
 
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab);
       setStatusBanner(null);
+      if (initialTab === 'accept_invite' && initialInviteToken) {
+        setInviteTokenInput(initialInviteToken);
+        void inspectInvitationToken(initialInviteToken);
+      }
+      if (initialTab === 'recovery' && initialRecoveryToken) {
+        if (initialRecoveryEmail) setRecoveryEmail(initialRecoveryEmail);
+        setRecoveryTokenInput(initialRecoveryToken);
+        setShowResetCode(true);
+      }
     }
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, initialInviteToken, initialRecoveryEmail, initialRecoveryToken, inspectInvitationToken]);
 
   const prevFocusStateRef = useRef({ isOpen: false, activeTab });
   useEffect(() => {
@@ -187,8 +158,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     if (activeTab === 'profile' && signedIn) void refreshSessions();
-    if (activeTab === 'admin_console' && actor?.role === 'admin') void refreshAdminConsoleData();
-  }, [isOpen, activeTab, actor?.role, signedIn, refreshSessions, refreshAdminConsoleData]);
+  }, [isOpen, activeTab, signedIn, refreshSessions]);
 
   function openTab(tab: AuthModalTab) {
     if (tab === 'recovery' && loginEmail.trim()) setRecoveryEmail(loginEmail);
@@ -265,27 +235,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
 
   const handleInspectInvite = async (tokenToInspect = inviteTokenInput) => {
     if (!tokenToInspect.trim() || busy) return;
-    setInspectedInvite(null);
-    setBusy(true);
-    setStatusBanner(null);
-    try {
-      const res = await techPackApiClient.inspectInvitation(tokenToInspect.trim());
-      setInspectedInvite(res.invitation);
-      if (res.invitation.status !== 'pending') {
-        setStatusBanner({
-          type: 'error',
-          text: `This invitation is ${res.invitation.status}. Ask your workspace administrator for a new invitation if you still need access.`,
-        });
-      }
-    } catch (err) {
-      setInspectedInvite(null);
-      setStatusBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Invalid invitation token.',
-      });
-    } finally {
-      setBusy(false);
-    }
+    await inspectInvitationToken(tokenToInspect);
   };
 
   const handleAcceptInviteSubmit = async (e: React.FormEvent) => {
@@ -336,7 +286,7 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
         type: 'success',
         text: 'Your administrator account is ready.',
       });
-      setActiveTab('admin_console');
+      setActiveTab('profile');
     } catch (err) {
       setStatusBanner({
         type: 'error',
@@ -400,128 +350,21 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
     }
   };
 
-  const requiresWorkspace = newInviteRole === 'customer' || newInviteRole === 'factory';
-  const activeWorkspaces = newInviteRole === 'factory' ? factoryWorkspaces : customerWorkspaces;
-
-  const handleCreateInvitation = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (
-      busy ||
-      emailDeliveryMode === 'unavailable' ||
-      (requiresWorkspace && (!newInviteOrgId || (newInviteOrgId === 'new' && !newInviteOrgName.trim())))
-    ) {
-      return;
-    }
-    setBusy(true);
-    setStatusBanner(null);
-    try {
-      const res = await techPackApiClient.createInvitation({
-        email: newInviteEmail,
-        role: newInviteRole,
-        organizationId: requiresWorkspace && newInviteOrgId !== 'new' ? newInviteOrgId : undefined,
-        organizationName: requiresWorkspace && newInviteOrgId === 'new' ? newInviteOrgName.trim() : undefined,
-        expiresInHours: newInviteHours,
-      });
-      setNewInviteEmail('');
-      setNewInviteOrgId('');
-      setNewInviteOrgName('');
-      setLastIssuedTokenPreview(res.previewInvitationToken || null);
-      await refreshAdminConsoleData();
-      setStatusBanner({
-        type: 'success',
-        text:
-          emailDeliveryMode === 'development_outbox'
-            ? `Test invitation saved for ${res.invitation.email}.`
-            : `Invitation sent to ${res.invitation.email}.`,
-      });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to issue invitation.',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleCancelInvitation = async (invitationId: string, trigger: Element) => {
-    const label = trigger.closest('li')?.querySelector<HTMLElement>('[data-invitation-label]');
-    const startedWithFocus = document.activeElement === trigger;
-    setBusy(true);
-    try {
-      await techPackApiClient.cancelInvitation(invitationId);
-      await refreshAdminConsoleData();
-      setStatusBanner({ type: 'info', text: 'Invitation cancelled.' });
-      if (startedWithFocus)
-        requestAnimationFrame(() => {
-          if (document.activeElement === trigger || document.activeElement === document.body) {
-            label?.focus({ preventScroll: true });
-          }
-        });
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to cancel invitation.',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleToggleUserStatus = async (user: AccountProfileRecord) => {
-    setBusy(true);
-    try {
-      if (user.status === 'active') {
-        await techPackApiClient.suspendUser(user.id, 'Administrative governance action');
-        setStatusBanner({
-          type: 'info',
-          text: `Suspended ${user.email} and revoked all active sessions.`,
-        });
-      } else {
-        await techPackApiClient.activateUser(user.id);
-        setStatusBanner({
-          type: 'success',
-          text: `Reactivated account ${user.email}.`,
-        });
-      }
-      await refreshAdminConsoleData();
-    } catch (err) {
-      setStatusBanner({
-        type: 'error',
-        text: err instanceof Error ? err.message : 'Account status update failed.',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const accountTabs: Array<{ id: AuthModalTab; label: string }> = signedIn
     ? [{ id: 'profile', label: 'Your account' }]
     : [
         { id: 'login', label: 'Sign in' },
         { id: 'accept_invite', label: 'Accept invitation' },
       ];
-  if (!signedIn && activeTab === 'recovery') accountTabs.push({ id: 'recovery', label: 'Reset password' });
+  if (signedIn && activeTab === 'accept_invite') {
+    accountTabs.push({ id: 'accept_invite', label: 'Accept invitation' });
+  }
+  if (activeTab === 'recovery') accountTabs.push({ id: 'recovery', label: 'Reset password' });
   if (!signedIn && !bootstrapStatus?.isBootstrapped && bootstrapStatus?.bootstrapTokenConfigured) {
     accountTabs.push({ id: 'bootstrap', label: 'First administrator setup' });
   }
-  if (actor?.role === 'admin') accountTabs.push({ id: 'admin_console', label: 'Manage access' });
   // The signed-in header can still open this panel using a local test identity.
   if (!signedIn && activeTab === 'profile') accountTabs.unshift({ id: 'profile', label: 'Your account' });
-
-  const accessQuery = accessSearch.trim().toLowerCase();
-  const visibleInvitations = invitationsList.filter((item) =>
-    [item.email, item.organizationName, item.status].some((value) => value.toLowerCase().includes(accessQuery)),
-  );
-  const visibleUsers = usersList.filter((user) =>
-    [user.displayName, user.email, user.organizationName, user.status].some((value) =>
-      value.toLowerCase().includes(accessQuery),
-    ),
-  );
-  const visibleMessages = outboxMessages.filter(
-    (message) =>
-      message.recipientEmail.toLowerCase().includes(accessQuery) || message.subject.toLowerCase().includes(accessQuery),
-  );
 
   return (
     <Dialog
@@ -947,349 +790,6 @@ export const AuthWorkspaceModal: React.FC<AuthWorkspaceModalProps> = ({
               </form>
             )}
           </section>
-        )}
-
-        {activeTab === 'admin_console' && actor?.role === 'admin' && (
-          <div className="min-w-0 space-y-4 short:space-y-2.5">
-            <nav className="flex flex-wrap gap-2 short:gap-1.5" aria-label="Access management">
-              {accessSections
-                .filter((section) => section.id !== 'test_inbox' || emailDeliveryMode === 'development_outbox')
-                .map((section) => (
-                  <button
-                    key={section.id}
-                    type="button"
-                    aria-pressed={accessSection === section.id}
-                    onClick={() => {
-                      setAccessSection(section.id);
-                      setAccessSearch('');
-                    }}
-                    className={`min-h-11 rounded-lg border px-3 text-sm font-semibold ${accessSection === section.id ? 'border-line-control bg-wash' : 'border-hair bg-raised hover:bg-wash'}`}
-                  >
-                    {section.label}
-                  </button>
-                ))}
-            </nav>
-            {accessLoading && (
-              <p role="status" className="text-sm text-muted">
-                Loading access records…
-              </p>
-            )}
-            {accessFailures.includes(accessSection) && (
-              <div className="space-y-2 rounded-lg border border-danger bg-surface p-3">
-                <p role="alert" className="text-sm text-danger">
-                  Couldn’t refresh all records for this section.
-                </p>
-                <Button variant="secondary" size="small" onPress={() => void refreshAdminConsoleData()}>
-                  Try again
-                </Button>
-              </div>
-            )}
-
-            {accessSection === 'invitations' && (
-              <>
-                {/* Issue Invitation Form */}
-                <form
-                  onSubmit={handleCreateInvitation}
-                  className="rounded-xl border border-hair bg-raised p-4 short:p-3"
-                >
-                  <h3 className="text-base font-semibold text-text">Invite someone</h3>
-                  <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4 short:mt-2 short:gap-2">
-                    <div>
-                      <label htmlFor="admin-invite-email" className="block text-sm font-semibold">
-                        Email address
-                      </label>
-                      <input
-                        id="admin-invite-email"
-                        type="email"
-                        autoComplete="off"
-                        autoCapitalize="none"
-                        required
-                        value={newInviteEmail}
-                        onChange={(e) => setNewInviteEmail(e.target.value)}
-                        placeholder="designer@brand.example"
-                        className={accountField}
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="admin-invite-role" className="block text-sm font-semibold">
-                        Access level
-                      </label>
-                      <select
-                        id="admin-invite-role"
-                        value={newInviteRole}
-                        onChange={(e) => {
-                          setNewInviteRole(e.target.value as WorkspaceRole);
-                          setNewInviteOrgId('');
-                          setNewInviteOrgName('');
-                        }}
-                        className={accountField}
-                      >
-                        <option value="customer">Customer</option>
-                        <option value="factory">Factory partner</option>
-                        <option value="staff">RUN APPAREL Staff</option>
-                        <option value="admin">Administrator</option>
-                      </select>
-                    </div>
-                    {requiresWorkspace && (
-                      <div className="md:col-span-2 min-w-0">
-                        <label htmlFor="admin-invite-org-id" className="block text-sm font-semibold">
-                          {newInviteRole === 'factory' ? 'Factory workspace' : 'Customer workspace'}
-                        </label>
-                        <select
-                          id="admin-invite-org-id"
-                          required
-                          value={newInviteOrgId}
-                          onChange={(event) => setNewInviteOrgId(event.target.value)}
-                          className={accountField}
-                        >
-                          <option value="">Choose a workspace</option>
-                          {activeWorkspaces.map((workspace) => (
-                            <option key={workspace.id} value={workspace.id}>
-                              {workspace.name}
-                            </option>
-                          ))}
-                          <option value="new">Create a new workspace</option>
-                        </select>
-                        {newInviteOrgId === 'new' && (
-                          <div className="mt-2">
-                            <label htmlFor="admin-invite-org-name" className="block text-sm font-semibold">
-                              New workspace name
-                            </label>
-                            <input
-                              id="admin-invite-org-name"
-                              type="text"
-                              required
-                              value={newInviteOrgName}
-                              onChange={(event) => setNewInviteOrgName(event.target.value)}
-                              className={accountField}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-3 flex flex-wrap items-end justify-between gap-3 short:mt-2 short:gap-2">
-                    <div className="max-w-40">
-                      <label htmlFor="admin-invite-ttl" className="block text-sm font-semibold">
-                        Hours until it expires
-                      </label>
-                      <input
-                        id="admin-invite-ttl"
-                        type="number"
-                        min={1}
-                        max={720}
-                        required
-                        value={newInviteHours}
-                        onChange={(event) => setNewInviteHours(Number(event.target.value))}
-                        className={accountField}
-                      />
-                    </div>
-                    <Button
-                      type="submit"
-                      variant="primary"
-                      size="small"
-                      isDisabled={
-                        busy ||
-                        emailDeliveryMode === 'unavailable' ||
-                        (requiresWorkspace &&
-                          (!newInviteOrgId || (newInviteOrgId === 'new' && !newInviteOrgName.trim())))
-                      }
-                    >
-                      {emailDeliveryMode === 'development_outbox' ? 'Create test invitation' : 'Send invitation'}
-                    </Button>
-                  </div>
-                  {emailDeliveryMode === 'unavailable' && (
-                    <p className="mt-3 text-sm text-danger">
-                      Invitation email is unavailable. Set up email delivery before inviting someone.
-                    </p>
-                  )}
-
-                  {lastIssuedTokenPreview && (
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      className="mt-3"
-                      onPress={() => {
-                        setInviteTokenInput(lastIssuedTokenPreview);
-                        setActiveTab('accept_invite');
-                        void handleInspectInvite(lastIssuedTokenPreview);
-                      }}
-                    >
-                      Open test invitation
-                    </Button>
-                  )}
-                </form>
-
-                <section
-                  aria-label="Issued invitations"
-                  className="space-y-3 rounded-xl border border-hair bg-raised p-4"
-                >
-                  <h3 className="text-base font-semibold">Issued invitations</h3>
-                  <label className="block text-sm font-semibold">
-                    Search invitations
-                    <input
-                      type="search"
-                      value={accessSearch}
-                      onChange={(event) => setAccessSearch(event.target.value)}
-                      className={accountField}
-                    />
-                  </label>
-                  {!accessLoading && visibleInvitations.length === 0 ? (
-                    <p className="text-sm text-muted">
-                      {accessSearch.trim() ? 'No invitations match your search.' : 'No invitations to show.'}
-                    </p>
-                  ) : (
-                    <ul className="divide-y divide-hair [overflow-wrap:anywhere]">
-                      {visibleInvitations.map((invitation) => (
-                        <li
-                          key={invitation.id}
-                          className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm"
-                        >
-                          <div className="min-w-0">
-                            <p tabIndex={-1} data-invitation-label className="font-semibold">
-                              {invitation.email}
-                            </p>
-                            <p className="text-muted">
-                              {roleName(invitation.role)} · {invitation.organizationName}
-                            </p>
-                            <p className="text-muted">
-                              <span className="capitalize">{invitation.status}</span>
-                              {' · Expires '}
-                              <time dateTime={invitation.expiresAt}>
-                                {new Date(invitation.expiresAt).toLocaleString()}
-                              </time>
-                            </p>
-                          </div>
-                          {invitation.status === 'pending' && (
-                            <Button
-                              variant="secondary"
-                              size="small"
-                              isDisabled={busy}
-                              onPress={(event) => void handleCancelInvitation(invitation.id, event.target)}
-                              aria-label={`Cancel invitation for ${invitation.email}`}
-                            >
-                              Cancel invitation
-                            </Button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              </>
-            )}
-
-            {accessSection === 'accounts' && (
-              <section aria-label="Accounts" className="space-y-3 rounded-xl border border-hair bg-raised p-4">
-                <h3 className="text-base font-semibold">Accounts</h3>
-                <label className="block text-sm font-semibold">
-                  Search accounts
-                  <input
-                    type="search"
-                    value={accessSearch}
-                    onChange={(event) => setAccessSearch(event.target.value)}
-                    className={accountField}
-                  />
-                </label>
-                {!accessLoading && visibleUsers.length === 0 ? (
-                  <p className="text-sm text-muted">
-                    {accessSearch.trim() ? 'No accounts match your search.' : 'No accounts to show.'}
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-hair [overflow-wrap:anywhere]">
-                    {visibleUsers.map((user) => (
-                      <li key={user.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
-                        <div className="min-w-0">
-                          <p className="font-semibold">{user.displayName}</p>
-                          <p>{user.email}</p>
-                          <p className="text-muted">
-                            {roleName(user.role)} · {user.organizationName}
-                          </p>
-                          <p className="capitalize text-muted">
-                            {user.status}
-                            {user.id === actor.userId && ' · Your account'}
-                          </p>
-                        </div>
-                        {user.id !== actor.userId && (
-                          <Button
-                            variant="secondary"
-                            size="small"
-                            isDisabled={busy}
-                            onPress={() => void handleToggleUserStatus(user)}
-                            aria-label={`${user.status === 'active' ? 'Suspend' : 'Reactivate'} account for ${user.email}`}
-                          >
-                            {user.status === 'active' ? 'Suspend account' : 'Reactivate account'}
-                          </Button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            )}
-
-            {accessSection === 'test_inbox' && emailDeliveryMode === 'development_outbox' && (
-              <section aria-label="Test inbox" className="space-y-3 rounded-xl border border-hair bg-raised p-4">
-                <h3 className="text-base font-semibold">Test inbox</h3>
-                <p className="text-sm text-muted">These messages stay inside the test installation.</p>
-                <label className="block text-sm font-semibold">
-                  Search test messages
-                  <input
-                    type="search"
-                    value={accessSearch}
-                    onChange={(event) => setAccessSearch(event.target.value)}
-                    className={accountField}
-                  />
-                </label>
-                {!accessLoading && visibleMessages.length === 0 ? (
-                  <p className="text-sm text-muted">
-                    {accessSearch.trim() ? 'No messages match your search.' : 'No test messages yet.'}
-                  </p>
-                ) : (
-                  <ul className="space-y-3 [overflow-wrap:anywhere]">
-                    {visibleMessages.map((message) => (
-                      <li key={message.id} className="space-y-2 rounded-lg border border-hair bg-surface p-3 text-sm">
-                        <p className="font-semibold">
-                          {message.templateType === 'invitation'
-                            ? 'Invitation'
-                            : message.templateType === 'password_recovery'
-                              ? 'Password reset'
-                              : 'Review alert'}
-                        </p>
-                        <p>{message.recipientEmail}</p>
-                        <p className="text-muted">{message.previewBodyText}</p>
-                        {message.actionTokenPreviewOnly && (
-                          <Button
-                            variant="secondary"
-                            size="small"
-                            isDisabled={busy}
-                            onPress={() => {
-                              const code = message.actionTokenPreviewOnly;
-                              if (!code) return;
-                              if (message.templateType === 'invitation') {
-                                setInviteTokenInput(code);
-                                setActiveTab('accept_invite');
-                                void handleInspectInvite(code);
-                              } else {
-                                setRecoveryEmail(message.recipientEmail);
-                                setRecoveryTokenInput(code);
-                                setShowResetCode(true);
-                                setStatusBanner(null);
-                                setActiveTab('recovery');
-                              }
-                            }}
-                          >
-                            {message.templateType === 'invitation' ? 'Open test invitation' : 'Use test reset code'}
-                          </Button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-            )}
-          </div>
         )}
       </div>
     </Dialog>

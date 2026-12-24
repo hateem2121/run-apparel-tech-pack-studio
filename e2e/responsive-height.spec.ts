@@ -57,46 +57,46 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     await expect(templateButton).toBeVisible();
   });
 
-  test('AuthWorkspaceModal Manage access at 844x390 is unclipped across light, dark, and high-contrast themes', async ({
+  test('AdminAccessPage Manage access at 844x390 is unclipped across light, dark, and high-contrast themes', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await signInAs(page, 'run_admin');
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Manage access' }).click();
+    await page.goto('/?view=access');
 
-    const dialog = page.getByRole('dialog', { name: 'Account', exact: true });
-    await expect(dialog).toBeVisible();
+    const accessPage = page.getByTestId('admin-access-page');
+    await expect(accessPage).toBeVisible();
 
     for (const theme of ['light', 'dark', 'high-contrast'] as const) {
       await setTheme(page, theme);
-      const modalCard = dialog.locator('> div').first();
-      const box = must(await modalCard.boundingBox(), `${theme}: modal box`);
-      const modalClipped = box.y < -1 || box.x < -1 || box.y + box.height > 391 || box.x + box.width > 845;
-      expect(modalClipped, `${theme}: modalClipped must be false`).toBe(false);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
+        `${theme}: horizontal overflow must be false`,
+      ).toBe(false);
 
-      // Invite form inputs and submit button are reachable inside the scrollable panel.
-      const emailInput = dialog.getByLabel('Email address');
+      // Invite form inputs and submit button are reachable on the dedicated page.
+      const emailInput = page.getByTestId('admin-invite-email');
       await emailInput.scrollIntoViewIfNeeded();
       await expect(emailInput).toBeVisible();
-      const submitBtn = dialog.getByRole('button', { name: /Send invitation|Create test invitation/ });
+      const submitBtn = page.getByTestId('btn-create-invitation');
       await submitBtn.scrollIntoViewIfNeeded();
       await expect(submitBtn).toBeVisible();
 
       if (theme === 'light') {
         await emailInput.scrollIntoViewIfNeeded();
-        await maybeScreenshot(page, 'auth-manage-access-844x390-light');
+        await maybeScreenshot(page, 'admin-manage-access-844x390-light');
       }
       if (theme === 'dark') {
-        await maybeScreenshot(page, 'auth-manage-access-844x390-dark');
+        await maybeScreenshot(page, 'admin-manage-access-844x390-dark');
       }
     }
 
     // Verify the form can be filled in landscape without clipping.
     await setTheme(page, 'light');
-    await dialog.getByLabel('Email address').fill('landscape-invite@brand.example');
-    await dialog.getByLabel('Access level').selectOption('staff');
-    const submitBtn = dialog.getByRole('button', { name: /Send invitation|Create test invitation/ });
+    await page.getByTestId('admin-invite-email').fill('landscape-invite@brand.example');
+    await page.getByTestId('admin-invite-role').click();
+    await page.getByRole('option', { name: 'RUN APPAREL Staff' }).click();
+    const submitBtn = page.getByTestId('btn-create-invitation');
     await submitBtn.scrollIntoViewIfNeeded();
     await expect(submitBtn).toBeVisible();
   });
@@ -196,7 +196,7 @@ test.describe('Height-aware modals, menus, and sheets', () => {
     await expect(sheet).toBeHidden();
   });
 
-  test('NewPackFlow and AuthWorkspaceModal have no horizontal overflow at 390x844 and 1280x800', async ({ page }) => {
+  test('NewPackFlow and AdminAccessPage have no horizontal overflow at 390x844 and 1280x800', async ({ page }) => {
     for (const vp of [
       { width: 390, height: 844 },
       { width: 1280, height: 800 },
@@ -216,15 +216,9 @@ test.describe('Height-aware modals, menus, and sheets', () => {
       await expect(newPack).toBeHidden();
 
       await signInAs(page, 'run_admin');
-      await page.goto('/');
-      await page.getByRole('button', { name: 'Manage access' }).click();
-      const authModal = page.getByRole('dialog', { name: 'Account', exact: true });
-      await expect(authModal).toBeVisible();
-      const box = must(await authModal.locator('> div').first().boundingBox(), 'auth modal box');
-      expect(box.y + box.height).toBeLessThanOrEqual(vp.height + 1);
+      await page.goto('/?view=access');
+      await expect(page.getByTestId('admin-access-page')).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
-      await page.keyboard.press('Escape');
-      await expect(authModal).toBeHidden();
     }
   });
 

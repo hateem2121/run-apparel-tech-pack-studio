@@ -46,6 +46,7 @@ const PAGES: { name: string; fixture: DevFixture; path: string; link: string | R
   { name: 'projects', fixture: 'customer_alpha', path: '/', link: 'Projects' },
   { name: 'templates', fixture: 'customer_alpha', path: '/?view=templates', link: 'Templates' },
   { name: 'review queue', fixture: 'run_staff', path: '/?view=review-queue', link: 'Review queue' },
+  { name: 'manage access', fixture: 'run_admin', path: '/?view=access', link: 'Admin tools' },
   { name: 'system status', fixture: 'run_admin', path: '/?view=system', link: 'Admin tools' },
   { name: 'audit log', fixture: 'run_admin', path: '/?view=audit-log', link: 'Admin tools' },
 ];

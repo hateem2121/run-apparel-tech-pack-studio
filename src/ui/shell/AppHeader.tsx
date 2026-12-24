@@ -6,7 +6,7 @@ import { THEME } from '../copy/terms';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
 
 export type NavPlace =
-  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'audit' | 'architecture' | 'account';
+  'workspace' | 'templates' | 'active_spec' | 'review_queue' | 'access' | 'audit' | 'architecture' | 'account';
 
 export type AppHeaderProps = {
   activeNav: NavPlace;
@@ -16,7 +16,7 @@ export type AppHeaderProps = {
   canReview: boolean;
   /** Non-factory accounts can browse the template library. */
   canUseTemplates?: boolean;
-  /** Admin pages (System status and Audit log). */
+  /** Admin pages (Manage access, Audit log, and System status). */
   adminLinks: { place: NavPlace; label: string }[];
   /** Null before anyone is known, so the alerts button is hidden. */
   unreadAlerts: number | null;
@@ -31,7 +31,7 @@ export type AppHeaderProps = {
   onOpenHelp(): void;
 };
 
-const ADMIN_PLACES: NavPlace[] = ['audit', 'architecture'];
+const ADMIN_PLACES: NavPlace[] = ['access', 'audit', 'architecture'];
 
 function NavLink({
   place,

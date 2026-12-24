@@ -68,16 +68,17 @@ test.describe('Factory invites, sharing panel, and thread status controls', () =
 
     // 1. Admin opens Manage access -> Invitations and creates a new factory workspace + invite
     await signInAs(page, 'run_admin');
-    await page.goto('/');
-    await page.getByRole('button', { name: 'Manage access' }).click();
+    await page.goto('/?view=access');
     await expect(page.getByRole('heading', { name: 'Invite someone' })).toBeVisible();
 
-    await page.locator('#admin-invite-email').fill(firstFactoryEmail);
-    await page.locator('#admin-invite-role').selectOption('factory');
-    await expect(page.locator('label[for="admin-invite-org-id"]')).toHaveText('Factory workspace');
-    await page.locator('#admin-invite-org-id').selectOption('new');
-    await page.locator('#admin-invite-org-name').fill(workspaceName);
-    await page.getByRole('button', { name: /Create test invitation|Send invitation/i }).click();
+    await page.getByTestId('admin-invite-email').fill(firstFactoryEmail);
+    await page.getByTestId('admin-invite-role').click();
+    await page.getByRole('option', { name: 'Factory partner' }).click();
+    await expect(page.getByText('Factory workspace', { exact: true })).toBeVisible();
+    await page.getByTestId('admin-invite-workspace').click();
+    await page.getByRole('option', { name: 'Create a new workspace' }).click();
+    await page.getByTestId('admin-invite-new-workspace').fill(workspaceName);
+    await page.getByTestId('btn-create-invitation').click();
 
     await expect(page.getByText(firstFactoryEmail).first()).toBeVisible();
     await expect(page.getByText(`Factory partner · ${workspaceName}`).first()).toBeVisible();
@@ -91,10 +92,12 @@ test.describe('Factory invites, sharing panel, and thread status controls', () =
     const createdWorkspace = workspaces.find((ws) => ws.name === workspaceName);
     if (!createdWorkspace) throw new Error(`Expected factory workspace "${workspaceName}" to exist`);
 
-    await page.locator('#admin-invite-email').fill(secondFactoryEmail);
-    await page.locator('#admin-invite-role').selectOption('factory');
-    await page.locator('#admin-invite-org-id').selectOption(createdWorkspace.id);
-    await page.getByRole('button', { name: /Create test invitation|Send invitation/i }).click();
+    await page.getByTestId('admin-invite-email').fill(secondFactoryEmail);
+    await page.getByTestId('admin-invite-role').click();
+    await page.getByRole('option', { name: 'Factory partner' }).click();
+    await page.getByTestId('admin-invite-workspace').click();
+    await page.getByRole('option', { name: workspaceName }).click();
+    await page.getByTestId('btn-create-invitation').click();
     await expect(page.getByText(secondFactoryEmail).first()).toBeVisible();
 
     // Grab the first invitation token from the dev outbox to accept and create the factory account
