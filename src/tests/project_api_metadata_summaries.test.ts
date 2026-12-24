@@ -510,3 +510,86 @@ test('Benchmark: 22-revision and 3-submission hoodies_sweatshirts project reduce
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('getProjectDetail preserves submissionSummaryColumns optimization for owners and factory fast path without extra queries', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-detail-query-opt-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'test.sqlite'));
+  const r2 = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const workflowService = new SubmissionWorkflowService(store, r2, new AccountSessionService(store.driver));
+
+  try {
+    const alpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+    const now = new Date().toISOString();
+    store.driver.exec(
+      `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+       VALUES ('org_factory_opt', 'Opt Factory', 'org-factory-opt', 'factory', 'active', '${now}', '${now}')`,
+    );
+    const factory: ActorIdentity = {
+      userId: 'usr_factory_opt',
+      displayName: 'Factory Opt',
+      email: 'factory-opt@example.test',
+      role: 'factory',
+      organizationId: 'org_factory_opt',
+      organizationName: 'Opt Factory',
+      isDevelopmentFixture: true,
+      accountStatus: 'active',
+    };
+
+    const created = await store.createProject(alpha, {
+      styleCode: 'RUN-OPT-1',
+      styleName: 'Query Opt Jacket',
+      categoryId: 'jackets_outerwear',
+    });
+    await workflowService.createSubmission(alpha, created.id, {
+      customerNotes: 'Submitted for query check',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    await store.setFactorySharing(staff, created.id, ['org_factory_opt']);
+
+    const executedSql: string[] = [];
+    const originalPrepare = store.driver.prepare.bind(store.driver);
+    store.driver.prepare = ((sql: string) => {
+      executedSql.push(sql);
+      return originalPrepare(sql);
+    }) as typeof store.driver.prepare;
+
+    try {
+      // 1. Owner uses submissionSummaryColumns (no immutable_payload_json)
+      executedSql.length = 0;
+      const ownerDetail = await store.getProjectDetail(alpha, created.id);
+      assert.equal(ownerDetail.submissions.length, 1);
+      const ownerSubQueries = executedSql.filter((sql) => sql.includes('FROM submissions'));
+      assert.equal(ownerSubQueries.length, 1);
+      assert.equal(
+        ownerSubQueries[0].includes('immutable_payload_json'),
+        false,
+        'Owner getProjectDetail must select submissionSummaryColumns without immutable_payload_json',
+      );
+
+      // 2. Staff on external submitted project selects submissionColumns (with immutable_payload_json)
+      executedSql.length = 0;
+      const staffDetail = await store.getProjectDetail(staff, created.id);
+      assert.equal(staffDetail.submissions.length, 1);
+      const staffSubQueries = executedSql.filter((sql) => sql.includes('FROM submissions'));
+      assert.ok(
+        staffSubQueries.some((sql) => sql.includes('immutable_payload_json')),
+        'External staff getProjectDetail must select immutable_payload_json for snapshot hydration',
+      );
+
+      // 3. Factory fast path returns empty revisions/submissions with zero project_revisions queries
+      executedSql.length = 0;
+      const factoryDetail = await store.getProjectDetail(factory, created.id);
+      assert.deepEqual(factoryDetail.revisions, []);
+      assert.deepEqual(factoryDetail.submissions, []);
+      const factoryRevQueries = executedSql.filter((sql) => sql.includes('FROM project_revisions'));
+      assert.equal(factoryRevQueries.length, 0, 'Factory getProjectDetail fast path must not query project_revisions');
+    } finally {
+      store.driver.prepare = originalPrepare;
+    }
+  } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

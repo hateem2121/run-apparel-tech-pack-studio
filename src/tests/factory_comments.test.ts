@@ -1293,3 +1293,168 @@ test('factory comment validation, missing comment lookup, and optimistic concurr
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('read authorization and snapshot redaction stay consistent across getProjectById, getProjectDetail, listProjects, and batch structured export', async () => {
+  const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+  const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+  const { AccountSessionService } = await import('../server/securityService');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-read-auth-helper-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  store.seedDevelopmentStarterIfEmpty();
+  const workflow = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    new AccountSessionService(store.driver),
+  );
+
+  const alpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
+  const beta = DEV_FIXTURE_IDENTITIES.customer_beta;
+  const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+  const admin = DEV_FIXTURE_IDENTITIES.run_admin;
+  const now = new Date().toISOString();
+  store.driver.exec(
+    `INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at) VALUES
+      ('org_factory_a', 'Factory Alpha', 'org-factory-a', 'factory', 'active', '${now}', '${now}'),
+      ('org_factory_b', 'Factory Beta', 'org-factory-b', 'factory', 'active', '${now}', '${now}'),
+      ('org_factory_c', 'Factory Gamma', 'org-factory-c', 'factory', 'active', '${now}', '${now}')`,
+  );
+  const factoryA = factoryActor('org_factory_a');
+  const factoryB = factoryActor('org_factory_b');
+  const factoryC = factoryActor('org_factory_c');
+
+  try {
+    const unsubmitted = await store.createProject(alpha, {
+      styleCode: 'RUN-UNSUB-1',
+      styleName: 'Private Unsubmitted Draft',
+      categoryId: 'tshirts_polos',
+    });
+
+    const submitted = await store.createProject(alpha, {
+      styleCode: 'RUN-SUB-1',
+      styleName: 'Submitted Snapshot Name',
+      categoryId: 'jackets_outerwear',
+    });
+    await workflow.createSubmission(alpha, submitted.id, {
+      customerNotes: 'Initial submission',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    const afterSubmit = await store.getProjectById(alpha, submitted.id);
+    await store.updateProject(alpha, {
+      project: {
+        ...afterSubmit,
+        style: { ...afterSubmit.style, styleName: 'Secret Unsubmitted Draft Edit' },
+      },
+      expectedRevision: afterSubmit.revisionNumber,
+      expectedUpdatedAt: afterSubmit.updatedAt,
+    });
+
+    await store.setFactorySharing(staff, submitted.id, ['org_factory_a', 'org_factory_b']);
+    const commentA = await store.addFactoryAccountComment(factoryA, submitted.id, {
+      about: 'General',
+      text: 'Comment from Factory A',
+    });
+    const commentB = await store.addFactoryAccountComment(factoryB, submitted.id, {
+      about: 'General',
+      text: 'Comment from Factory B',
+    });
+
+    // 1. Owner (customer alpha) reads live working draft across all paths
+    const alphaById = await store.getProjectById(alpha, submitted.id);
+    const alphaDetail = await store.getProjectDetail(alpha, submitted.id);
+    const [alphaBatch] = await store.resolveAuthorizedStructuredExportBatch(alpha, [submitted.id]);
+    for (const proj of [alphaById, alphaDetail.project, alphaBatch.project]) {
+      assert.equal(proj.style.styleName, 'Secret Unsubmitted Draft Edit');
+      assert.deepEqual(proj.sharedWithFactoryOrganizationIds, ['org_factory_a', 'org_factory_b']);
+      assert.deepEqual(
+        (proj.factoryComments ?? []).map((c) => c.id),
+        [commentA.id, commentB.id],
+      );
+    }
+
+    // 2. Staff and Admin read immutable submitted snapshot with live sharing & comments
+    for (const internalActor of [staff, admin]) {
+      const byId = await store.getProjectById(internalActor, submitted.id);
+      const detail = await store.getProjectDetail(internalActor, submitted.id);
+      const [batch] = await store.resolveAuthorizedStructuredExportBatch(internalActor, [submitted.id]);
+      for (const proj of [byId, detail.project, batch.project]) {
+        assert.equal(proj.style.styleName, 'Submitted Snapshot Name');
+        assert.equal(proj.lifecycleState, 'submitted');
+        assert.deepEqual(proj.sharedWithFactoryOrganizationIds, ['org_factory_a', 'org_factory_b']);
+        assert.deepEqual(
+          (proj.factoryComments ?? []).map((c) => c.id),
+          [commentA.id, commentB.id],
+        );
+      }
+      assert.ok(detail.submissions.length === 1);
+    }
+
+    // 3. Shared Factory A reads submitted snapshot, only its own comments, and no sharing list
+    const facById = await store.getProjectById(factoryA, submitted.id);
+    const facDetail = await store.getProjectDetail(factoryA, submitted.id);
+    const [facBatch] = await store.resolveAuthorizedStructuredExportBatch(factoryA, [submitted.id]);
+    const facListEntry = (await store.listProjects(factoryA)).find((p) => p.id === submitted.id);
+    assert.ok(facListEntry, 'Factory A should see shared submitted project in listProjects');
+    assert.deepEqual(facDetail.revisions, []);
+    assert.deepEqual(facDetail.submissions, []);
+    for (const proj of [facById, facDetail.project, facBatch.project, facListEntry]) {
+      assert.equal(proj.style.styleName, 'Submitted Snapshot Name');
+      assert.equal(proj.lifecycleState, 'submitted');
+      assert.equal(proj.sharedWithFactoryOrganizationIds, undefined);
+      assert.deepEqual(
+        (proj.factoryComments ?? []).map((c) => c.id),
+        [commentA.id],
+      );
+    }
+
+    // 4. Unauthorized reads throw exact AuthorizationError and record auth.unauthorized_rejected audit events
+    const unauthorizedCases: Array<{ actor: ActorIdentity; targetId: string }> = [
+      { actor: beta, targetId: submitted.id },
+      { actor: factoryC, targetId: submitted.id },
+      { actor: staff, targetId: unsubmitted.id },
+      { actor: admin, targetId: unsubmitted.id },
+    ];
+
+    for (const { actor, targetId } of unauthorizedCases) {
+      const expectedMsg = `Access denied: role "${actor.role}" in organization "${actor.organizationId}" cannot access private project "${targetId}".`;
+      const expectedSummary = `Rejected unauthorized read attempt by ${actor.userId} (${actor.role}) on project ${targetId}`;
+
+      const beforeEvents = (await store.listEvents(admin, targetId)).filter(
+        (e) => e.action === 'auth.unauthorized_rejected',
+      );
+
+      await assert.rejects(
+        store.getProjectById(actor, targetId),
+        (err: unknown) => err instanceof AuthorizationError && err.message === expectedMsg,
+      );
+      await assert.rejects(
+        store.getProjectDetail(actor, targetId),
+        (err: unknown) => err instanceof AuthorizationError && err.message === expectedMsg,
+      );
+      await assert.rejects(
+        store.resolveAuthorizedStructuredExportBatch(actor, [targetId]),
+        (err: unknown) => err instanceof AuthorizationError && err.message === expectedMsg,
+      );
+
+      const afterEvents = (await store.listEvents(admin, targetId)).filter(
+        (e) => e.action === 'auth.unauthorized_rejected',
+      );
+      const addedForActor = afterEvents.filter(
+        (e) =>
+          e.actorUserId === actor.userId &&
+          e.summary === expectedSummary &&
+          e.metadata?.projectOrganizationId === alpha.organizationId &&
+          !beforeEvents.some((prev) => prev.id === e.id),
+      );
+      assert.equal(
+        addedForActor.length,
+        3,
+        `Expected 3 auth.unauthorized_rejected audit events for ${actor.userId} on ${targetId}`,
+      );
+    }
+  } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
