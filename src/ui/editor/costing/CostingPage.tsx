@@ -1,5 +1,5 @@
 import { Download, Plus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ChangeEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '../../../components/useMediaQuery';
 import { computeCosting, fillCostLinesFromBom } from '../../../domain/costingEngine';
 import {
@@ -24,10 +24,10 @@ import { TextField } from '../../components/TextField';
 import { COSTING_PAGE } from '../../copy/terms';
 import {
   buildCostingCsv,
+  type CostingNumberOptions,
   describeCostingTotals,
   formatMoney,
-  parseNonNegativeNumber,
-  parseSignedNumber,
+  validateCostingNumber,
 } from './costingHelpers';
 
 export type CostingPageProps = {
@@ -56,67 +56,85 @@ function nextDefaultMoq(tiers: MoqTier[]): number {
 
 const INCOTERMS = ['FOB', 'CIF', 'DDP', 'EXW', 'other'] as const;
 
-const inputStyleBase =
-  'min-h-11 w-full rounded-button border border-line-control bg-raised px-3 font-mono text-body text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
+const baseInputStyle =
+  'min-h-11 w-full rounded-button border bg-raised px-3 font-mono text-body text-text outline-hidden focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-focus';
 
+const inputStyleBase = `${baseInputStyle} border-line-control`;
 const inputStyle = `${inputStyleBase} min-w-[72px]`;
+const invalidInputStyle = `${baseInputStyle} min-w-[72px] border-danger`;
 
-type NumberDraftHandlers = {
-  numValue: (key: string, saved: number | null) => string;
-  onNumChange: (key: string, raw: string, apply: (value: number | null) => void) => void;
-  onSignedNumChange: (key: string, raw: string, apply: (value: number | null) => void) => void;
-  onNumBlur: (key: string) => void;
+function errorIdFor(key: string): string {
+  return `costing-error-${key}`;
+}
+
+type NumberFieldHelpers = {
+  numFieldProps: (
+    key: string,
+    saved: number | null,
+    apply: (value: number | null) => void,
+    options?: CostingNumberOptions,
+  ) => {
+    ref: (el: HTMLInputElement | null) => void;
+    type: 'text';
+    inputMode: 'numeric' | 'decimal';
+    className: string;
+    'aria-invalid': 'true' | undefined;
+    'aria-describedby': string | undefined;
+    value: string;
+    onChange: (e: ChangeEvent<HTMLInputElement>) => void;
+    onBlur: () => void;
+  };
+  renderFieldError: (key: string) => ReactNode;
 };
 
-type CostingNumberInputProps = NumberDraftHandlers & {
+type CostingNumberInputProps = NumberFieldHelpers & {
   draftKey: string;
   value: number | null;
-  inputMode: 'decimal' | 'numeric';
   ariaLabel: string;
   label?: string;
   placeholder?: string;
-  signed?: boolean;
+  options?: CostingNumberOptions;
   onApply: (value: number | null) => void;
 };
 
 function CostingNumberInput({
   draftKey,
   value,
-  inputMode,
   ariaLabel,
   label,
   placeholder,
-  signed = false,
-  numValue,
-  onNumChange,
-  onSignedNumChange,
-  onNumBlur,
+  options,
+  numFieldProps,
+  renderFieldError,
   onApply,
 }: CostingNumberInputProps) {
   const inputId = label ? `costing-input-${draftKey}` : undefined;
   const input = (
     <input
       id={inputId}
-      type="text"
-      inputMode={inputMode}
       aria-label={ariaLabel}
       placeholder={placeholder}
-      className={inputStyle}
-      value={numValue(draftKey, value)}
-      onChange={(e) =>
-        signed ? onSignedNumChange(draftKey, e.target.value, onApply) : onNumChange(draftKey, e.target.value, onApply)
-      }
-      onBlur={() => onNumBlur(draftKey)}
+      {...numFieldProps(draftKey, value, onApply, options)}
     />
   );
 
-  if (!label) return input;
+  if (!label) {
+    return (
+      <>
+        {input}
+        {renderFieldError(draftKey)}
+      </>
+    );
+  }
 
   return (
-    <label htmlFor={inputId} className="flex flex-col gap-1.5">
-      <span className="text-label font-semibold text-text">{label}</span>
-      {input}
-    </label>
+    <div className="flex flex-col">
+      <label htmlFor={inputId} className="flex flex-col gap-1.5">
+        <span className="text-label font-semibold text-text">{label}</span>
+        {input}
+      </label>
+      {renderFieldError(draftKey)}
+    </div>
   );
 }
 
@@ -125,7 +143,7 @@ function renderBomNumericInputs(
   index: number,
   costCurrency: string,
   setLine: (id: string, patch: Partial<CostLine>) => void,
-  draftHandlers: NumberDraftHandlers,
+  fieldHelpers: NumberFieldHelpers,
   withLabels = false,
 ) {
   return {
@@ -133,33 +151,31 @@ function renderBomNumericInputs(
       <CostingNumberInput
         draftKey={`${line.id}-cons`}
         value={line.consumption}
-        inputMode="decimal"
         ariaLabel={`Amount, line ${index + 1}`}
         label={withLabels ? 'Amount' : undefined}
         onApply={(consumption) => setLine(line.id, { consumption })}
-        {...draftHandlers}
+        {...fieldHelpers}
       />
     ),
     wastePct: (
       <CostingNumberInput
         draftKey={`${line.id}-waste`}
         value={line.wastePct}
-        inputMode="decimal"
         ariaLabel={`Waste %, line ${index + 1}`}
         label={withLabels ? 'Waste %' : undefined}
-        onApply={(val) => setLine(line.id, { wastePct: Math.min(100, val ?? 0) })}
-        {...draftHandlers}
+        options={{ max: 100 }}
+        onApply={(val) => setLine(line.id, { wastePct: val ?? 0 })}
+        {...fieldHelpers}
       />
     ),
     unitPrice: (
       <CostingNumberInput
         draftKey={`${line.id}-price`}
         value={line.unitPrice}
-        inputMode="decimal"
         ariaLabel={`Price (${costCurrency}), line ${index + 1}`}
         label={withLabels ? `Price (${costCurrency})` : undefined}
         onApply={(unitPrice) => setLine(line.id, { unitPrice })}
-        {...draftHandlers}
+        {...fieldHelpers}
       />
     ),
   };
@@ -171,7 +187,7 @@ function renderMoqNumericInputs(
   baseUnitFob: number,
   landedCurrency: string,
   setMoqTier: (id: string, patch: Partial<MoqTier>) => void,
-  draftHandlers: NumberDraftHandlers,
+  fieldHelpers: NumberFieldHelpers,
   withLabels = false,
 ) {
   return {
@@ -179,36 +195,36 @@ function renderMoqNumericInputs(
       <CostingNumberInput
         draftKey={`${tier.id}-qty`}
         value={tier.minQuantity}
-        inputMode="numeric"
-        ariaLabel={`Tier ${index + 1} minimum quantity`}
+        ariaLabel={`Min qty, tier ${index + 1}`}
         label={withLabels ? 'Min qty' : undefined}
-        onApply={(val) => setMoqTier(tier.id, { minQuantity: Math.max(1, Math.round(val ?? 1)) })}
-        {...draftHandlers}
+        options={{ integer: true, min: 1, required: true }}
+        onApply={(val) => {
+          if (val !== null) setMoqTier(tier.id, { minQuantity: val });
+        }}
+        {...fieldHelpers}
       />
     ),
     targetUnitFob: (
       <CostingNumberInput
         draftKey={`${tier.id}-fob`}
         value={tier.targetUnitFob}
-        inputMode="decimal"
-        ariaLabel={`Tier ${index + 1} target FOB`}
+        ariaLabel={`Target FOB (${landedCurrency}), tier ${index + 1}`}
         label={withLabels ? `Target FOB (${landedCurrency})` : undefined}
         placeholder={baseUnitFob.toFixed(2)}
         onApply={(targetUnitFob) => setMoqTier(tier.id, { targetUnitFob })}
-        {...draftHandlers}
+        {...fieldHelpers}
       />
     ),
     unitCostAdjustment: (
       <CostingNumberInput
         draftKey={`${tier.id}-adj`}
         value={tier.unitCostAdjustment}
-        inputMode="decimal"
-        ariaLabel={`Tier ${index + 1} unit cost adjustment`}
+        ariaLabel={`Cost adj., tier ${index + 1}`}
         label={withLabels ? 'Cost adj.' : undefined}
         placeholder="0.00"
-        signed
+        options={{ allowNegative: true }}
         onApply={(unitCostAdjustment) => setMoqTier(tier.id, { unitCostAdjustment })}
-        {...draftHandlers}
+        {...fieldHelpers}
       />
     ),
   };
@@ -241,8 +257,13 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
   }, [dirty, onDirtyChange]);
   const [saving, setSaving] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const loadRequestIdRef = useRef(0);
+  const fieldRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const fieldValidatorsRef = useRef<
+    Record<string, { options: CostingNumberOptions; apply: (value: number | null) => void }>
+  >({});
 
   const loadCosting = useCallback(async () => {
     const requestId = ++loadRequestIdRef.current;
@@ -255,6 +276,8 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
       setStateVersion(costing.stateVersion);
       setDirty(false);
       setDrafts({});
+      setFieldErrors({});
+      fieldValidatorsRef.current = {};
       setMessage(null);
     } catch (error) {
       if (loadRequestIdRef.current !== requestId) return;
@@ -314,36 +337,144 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
     });
   };
 
+  const registerFieldRef = (key: string) => (el: HTMLInputElement | null) => {
+    if (el) {
+      fieldRefs.current[key] = el;
+    } else {
+      delete fieldRefs.current[key];
+    }
+  };
+
+  const clearFieldPrefix = (prefix: string) => {
+    setDrafts((prev) => {
+      const keys = Object.keys(prev).filter((k) => k.startsWith(prefix));
+      if (keys.length === 0) return prev;
+      const next = { ...prev };
+      for (const k of keys) delete next[k];
+      return next;
+    });
+    setFieldErrors((prev) => {
+      const keys = Object.keys(prev).filter((k) => k.startsWith(prefix));
+      if (keys.length === 0) return prev;
+      const next = { ...prev };
+      for (const k of keys) delete next[k];
+      return next;
+    });
+    for (const k of Object.keys(fieldValidatorsRef.current)) {
+      if (k.startsWith(prefix)) delete fieldValidatorsRef.current[k];
+    }
+  };
+
   const numValue = (key: string, saved: number | null) =>
     key in drafts ? drafts[key] : saved === null ? '' : String(saved);
 
-  const onNumChange = (key: string, raw: string, apply: (value: number | null) => void) => {
+  const onNumChange = (
+    key: string,
+    raw: string,
+    apply: (value: number | null) => void,
+    options: CostingNumberOptions = {},
+  ) => {
+    fieldValidatorsRef.current[key] = { options, apply };
     setDrafts((prev) => ({ ...prev, [key]: raw }));
-    apply(parseNonNegativeNumber(raw));
+    setDirty(true);
+    setMessage(null);
+    setFieldErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    const parsed = validateCostingNumber(raw, options);
+    if ('value' in parsed) {
+      apply(parsed.value);
+    }
   };
 
-  const onSignedNumChange = (key: string, raw: string, apply: (value: number | null) => void) => {
-    setDrafts((prev) => ({ ...prev, [key]: raw }));
-    apply(parseSignedNumber(raw));
-  };
-
-  const onNumBlur = (key: string) => {
+  const onNumBlur = (key: string, apply: (value: number | null) => void, options: CostingNumberOptions = {}) => {
+    if (!(key in drafts)) return;
+    const raw = drafts[key];
+    const parsed = validateCostingNumber(raw, options);
+    if ('error' in parsed) {
+      setFieldErrors((prev) => ({ ...prev, [key]: parsed.error }));
+      return;
+    }
+    apply(parsed.value);
+    setFieldErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
     setDrafts((prev) => {
       const next = { ...prev };
       delete next[key];
       return next;
     });
+    delete fieldValidatorsRef.current[key];
   };
 
-  const draftHandlers: NumberDraftHandlers = {
-    numValue,
-    onNumChange,
-    onSignedNumChange,
-    onNumBlur,
+  const numFieldProps = (
+    key: string,
+    saved: number | null,
+    apply: (value: number | null) => void,
+    options: CostingNumberOptions = {},
+  ) => {
+    const error = fieldErrors[key];
+    return {
+      ref: registerFieldRef(key),
+      type: 'text' as const,
+      inputMode: (options.integer ? 'numeric' : 'decimal') as 'numeric' | 'decimal',
+      className: error ? invalidInputStyle : inputStyle,
+      'aria-invalid': error ? ('true' as const) : undefined,
+      'aria-describedby': error ? errorIdFor(key) : undefined,
+      value: numValue(key, saved),
+      onChange: (e: ChangeEvent<HTMLInputElement>) => onNumChange(key, e.target.value, apply, options),
+      onBlur: () => onNumBlur(key, apply, options),
+    };
   };
 
+  const renderFieldError = (key: string) =>
+    fieldErrors[key] ? (
+      <p id={errorIdFor(key)} className="mt-1 text-label text-danger">
+        {fieldErrors[key]}
+      </p>
+    ) : null;
+
+  const fieldHelpers: NumberFieldHelpers = {
+    numFieldProps,
+    renderFieldError,
+  };
+
+  const hasFieldErrors = Object.keys(fieldErrors).length > 0;
   const save = useCallback(async () => {
     if (!sheet) return;
+    const nextErrors: Record<string, string> = { ...fieldErrors };
+    for (const [key, raw] of Object.entries(drafts)) {
+      const validator = fieldValidatorsRef.current[key];
+      if (!validator) continue;
+      const parsed = validateCostingNumber(raw, validator.options);
+      if ('error' in parsed) {
+        nextErrors[key] = parsed.error;
+      }
+    }
+    const errorKeys = Object.keys(nextErrors);
+    if (errorKeys.length > 0) {
+      setFieldErrors(nextErrors);
+      setMessage({
+        tone: 'error',
+        text:
+          errorKeys.length === 1
+            ? 'Fix the highlighted number before saving.'
+            : `Fix the ${errorKeys.length} highlighted numbers before saving.`,
+      });
+      const invalidInputs = errorKeys
+        .map((key) => fieldRefs.current[key])
+        .filter((el): el is HTMLInputElement => Boolean(el));
+      invalidInputs.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+      invalidInputs[0]?.focus();
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = isStaff ? CostingSheetSchema.parse(sheet) : BrandCostingSheetSchema.parse(sheet);
@@ -353,6 +484,8 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
       setStateVersion(costing.stateVersion);
       setDirty(false);
       setDrafts({});
+      setFieldErrors({});
+      fieldValidatorsRef.current = {};
       setMessage({ tone: 'ok', text: 'Costing saved.' });
     } catch (error) {
       setMessage({
@@ -362,18 +495,18 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
     } finally {
       setSaving(false);
     }
-  }, [sheet, isStaff, project.id, stateVersion]);
+  }, [sheet, fieldErrors, drafts, isStaff, project.id, stateVersion]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        if (sheet && dirty && !saving) void save();
+        if (sheet && (dirty || hasFieldErrors) && !saving) void save();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [sheet, dirty, saving, save]);
+  }, [sheet, dirty, hasFieldErrors, saving, save]);
 
   const downloadCsv = () => {
     if (!sheet || !result) return;
@@ -395,8 +528,8 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
               <Download className="size-4" aria-hidden />
               {COSTING_PAGE.downloadCsv}
             </Button>
-            <Button isDisabled={!sheet || !dirty || saving} onPress={() => void save()}>
-              {saving ? COSTING_PAGE.saving : dirty ? COSTING_PAGE.saveCosting : COSTING_PAGE.saved}
+            <Button isDisabled={!sheet || (!dirty && !hasFieldErrors) || saving} onPress={() => void save()}>
+              {saving ? COSTING_PAGE.saving : dirty || hasFieldErrors ? COSTING_PAGE.saveCosting : COSTING_PAGE.saved}
             </Button>
           </div>
         </div>
@@ -418,11 +551,14 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             </Button>
           </div>
         ) : (
-          <div role="status" aria-live="polite">
-            {message && (
-              <p
-                className={`rounded-card bg-wash p-3 text-label ${message.tone === 'ok' ? 'text-text' : 'text-danger'}`}
-              >
+          <div>
+            <div role="status" aria-live="polite">
+              {message?.tone === 'ok' && (
+                <p className="rounded-card bg-wash p-3 text-label text-text">{message.text}</p>
+              )}
+            </div>
+            {message?.tone === 'error' && (
+              <p role="alert" className="rounded-card bg-wash p-3 text-label text-danger">
                 {message.text}
               </p>
             )}
@@ -507,23 +643,19 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   if (code.length <= 3) update({ quoteCurrency: code });
                 }}
               />
-              <label className="flex flex-col gap-2">
-                <span className="text-body font-semibold text-text">
-                  {sheet.costCurrency} per 1 {sheet.quoteCurrency}
-                </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  className={inputStyle}
-                  value={numValue('exchangeRate', sheet.exchangeRate)}
-                  onChange={(e) =>
-                    onNumChange('exchangeRate', e.target.value, (val) =>
-                      update({ exchangeRate: val && val > 0 ? val : null }),
-                    )
-                  }
-                  onBlur={() => onNumBlur('exchangeRate')}
-                />
-              </label>
+              <div className="flex flex-col">
+                <label className="flex flex-col gap-2">
+                  <span className="text-body font-semibold text-text">
+                    {sheet.costCurrency} per 1 {sheet.quoteCurrency}
+                  </span>
+                  <input
+                    {...numFieldProps('exchangeRate', sheet.exchangeRate, (exchangeRate) => update({ exchangeRate }), {
+                      allowZero: false,
+                    })}
+                  />
+                </label>
+                {renderFieldError('exchangeRate')}
+              </div>
               <label className="flex flex-col gap-2">
                 <span className="text-body font-semibold text-text">Rate date</span>
                 <input
@@ -533,21 +665,20 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   onChange={(e) => update({ exchangeRateDate: e.target.value || undefined })}
                 />
               </label>
-              <label className="flex flex-col gap-2">
-                <span className="text-body font-semibold text-text">Order quantity</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  className={inputStyle}
-                  value={numValue('orderQuantity', sheet.orderQuantity)}
-                  onChange={(e) =>
-                    onNumChange('orderQuantity', e.target.value, (val) =>
-                      update({ orderQuantity: val === null ? null : Math.round(val) }),
-                    )
-                  }
-                  onBlur={() => onNumBlur('orderQuantity')}
-                />
-              </label>
+              <div className="flex flex-col">
+                <label className="flex flex-col gap-2">
+                  <span className="text-body font-semibold text-text">Order quantity</span>
+                  <input
+                    {...numFieldProps(
+                      'orderQuantity',
+                      sheet.orderQuantity,
+                      (orderQuantity) => update({ orderQuantity }),
+                      { integer: true },
+                    )}
+                  />
+                </label>
+                {renderFieldError('orderQuantity')}
+              </div>
             </div>
           </section>
 
@@ -593,6 +724,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             ) : desktop ? (
               <div className="relative max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
                 <table className="w-full min-w-[880px] border-collapse text-left">
+                  <caption className="sr-only">{COSTING_PAGE.materialsTitle}</caption>
                   <thead>
                     <tr className="bg-wash text-label font-semibold text-text">
                       <th scope="col" className="min-w-[220px] px-3 py-3">
@@ -621,10 +753,10 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                   <tbody>
                     {sheet.materialLines.map((line, index) => {
                       const lineResult = result.lines[index];
-                      const bomInputs = renderBomNumericInputs(line, index, sheet.costCurrency, setLine, draftHandlers);
+                      const bomInputs = renderBomNumericInputs(line, index, sheet.costCurrency, setLine, fieldHelpers);
                       return (
-                        <tr key={line.id} className="border-t border-line">
-                          <td className="p-2">
+                        <tr key={line.id} className="border-t border-line align-top">
+                          <th scope="row" className="p-2 font-normal">
                             <input
                               type="text"
                               aria-label={`Line ${index + 1} description`}
@@ -633,7 +765,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                               value={line.description}
                               onChange={(e) => setLine(line.id, { description: e.target.value })}
                             />
-                          </td>
+                          </th>
                           <td className="p-2">{bomInputs.amount}</td>
                           <td className="p-2">
                             <input
@@ -656,11 +788,12 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             <Button
                               variant="quiet"
                               aria-label={`Remove line ${index + 1}`}
-                              onPress={() =>
+                              onPress={() => {
+                                clearFieldPrefix(`${line.id}-`);
                                 update({
                                   materialLines: sheet.materialLines.filter((entry) => entry.id !== line.id),
-                                })
-                              }
+                                });
+                              }}
                             >
                               <Trash2 className="size-4 text-danger" aria-hidden />
                             </Button>
@@ -680,7 +813,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                     index,
                     sheet.costCurrency,
                     setLine,
-                    draftHandlers,
+                    fieldHelpers,
                     true,
                   );
                   return (
@@ -695,11 +828,12 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                         <Button
                           variant="quiet"
                           aria-label={`Remove line ${index + 1}`}
-                          onPress={() =>
+                          onPress={() => {
+                            clearFieldPrefix(`${line.id}-`);
                             update({
                               materialLines: sheet.materialLines.filter((entry) => entry.id !== line.id),
-                            })
-                          }
+                            });
+                          }}
                         >
                           <Trash2 className="size-4 text-danger" aria-hidden />
                         </Button>
@@ -742,52 +876,46 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
               {COSTING_PAGE.landedCostsTitle} ({result.landedCurrency})
             </h3>
             <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-3">
-              <label className="flex flex-col gap-2">
-                <span className="text-body font-semibold text-text">Freight per unit ({result.landedCurrency})</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  aria-label="Freight per unit"
-                  className={inputStyle}
-                  value={numValue('landed-freight', sheet.landedCosts?.freightPerUnit ?? null)}
-                  onChange={(e) =>
-                    onNumChange('landed-freight', e.target.value, (freightPerUnit) => setLandedCost({ freightPerUnit }))
-                  }
-                  onBlur={() => onNumBlur('landed-freight')}
-                />
-              </label>
-              <label className="flex flex-col gap-2">
-                <span className="text-body font-semibold text-text">Duty %</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  aria-label="Duty percent"
-                  className={inputStyle}
-                  value={numValue('landed-duty', sheet.landedCosts?.dutyPct ?? null)}
-                  onChange={(e) =>
-                    onNumChange('landed-duty', e.target.value, (val) =>
-                      setLandedCost({ dutyPct: val === null ? null : Math.min(200, val) }),
-                    )
-                  }
-                  onBlur={() => onNumBlur('landed-duty')}
-                />
-              </label>
-              <label className="flex flex-col gap-2">
-                <span className="text-body font-semibold text-text">Insurance per unit ({result.landedCurrency})</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  aria-label="Insurance per unit"
-                  className={inputStyle}
-                  value={numValue('landed-insurance', sheet.landedCosts?.insurancePerUnit ?? null)}
-                  onChange={(e) =>
-                    onNumChange('landed-insurance', e.target.value, (insurancePerUnit) =>
-                      setLandedCost({ insurancePerUnit }),
-                    )
-                  }
-                  onBlur={() => onNumBlur('landed-insurance')}
-                />
-              </label>
+              <div className="flex flex-col">
+                <label className="flex flex-col gap-2">
+                  <span className="text-body font-semibold text-text">Freight per unit ({result.landedCurrency})</span>
+                  <input
+                    {...numFieldProps('landed-freight', sheet.landedCosts?.freightPerUnit ?? null, (freightPerUnit) =>
+                      setLandedCost({ freightPerUnit }),
+                    )}
+                  />
+                </label>
+                {renderFieldError('landed-freight')}
+              </div>
+              <div className="flex flex-col">
+                <label className="flex flex-col gap-2">
+                  <span className="text-body font-semibold text-text">Duty %</span>
+                  <input
+                    {...numFieldProps(
+                      'landed-duty',
+                      sheet.landedCosts?.dutyPct ?? null,
+                      (dutyPct) => setLandedCost({ dutyPct }),
+                      { max: 200 },
+                    )}
+                  />
+                </label>
+                {renderFieldError('landed-duty')}
+              </div>
+              <div className="flex flex-col">
+                <label className="flex flex-col gap-2">
+                  <span className="text-body font-semibold text-text">
+                    Insurance per unit ({result.landedCurrency})
+                  </span>
+                  <input
+                    {...numFieldProps(
+                      'landed-insurance',
+                      sheet.landedCosts?.insurancePerUnit ?? null,
+                      (insurancePerUnit) => setLandedCost({ insurancePerUnit }),
+                    )}
+                  />
+                </label>
+                {renderFieldError('landed-insurance')}
+              </div>
             </div>
           </section>
 
@@ -824,6 +952,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             ) : desktop ? (
               <div className="relative max-w-full overflow-x-auto rounded-card bg-raised" data-scroll-region>
                 <table className="w-full min-w-[920px] border-collapse text-left">
+                  <caption className="sr-only">{COSTING_PAGE.moqTiersTitle}</caption>
                   <thead>
                     <tr className="bg-wash text-label font-semibold text-text">
                       <th scope="col" className="min-w-[140px] px-3 py-3">
@@ -864,21 +993,21 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                         result.baseUnitFob,
                         result.landedCurrency,
                         setMoqTier,
-                        draftHandlers,
+                        fieldHelpers,
                       );
                       return (
-                        <tr key={tier.id} className="border-t border-line">
-                          <td className="p-2">
+                        <tr key={tier.id} className="border-t border-line align-top">
+                          <th scope="row" className="p-2 font-normal">
                             <input
                               type="text"
-                              aria-label={`Tier ${index + 1} label`}
+                              aria-label={`Tier label, tier ${index + 1}`}
                               placeholder={`${tier.minQuantity} pcs`}
                               className={`${inputStyleBase} min-w-[140px]`}
                               maxLength={60}
                               value={tier.label}
                               onChange={(e) => setMoqTier(tier.id, { label: e.target.value })}
                             />
-                          </td>
+                          </th>
                           <td className="p-2">{moqInputs.minQuantity}</td>
                           <td className="p-2">{moqInputs.targetUnitFob}</td>
                           <td className="p-2">{moqInputs.unitCostAdjustment}</td>
@@ -898,11 +1027,12 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                             <Button
                               variant="quiet"
                               aria-label={`Remove tier ${index + 1}`}
-                              onPress={() =>
+                              onPress={() => {
+                                clearFieldPrefix(`${tier.id}-`);
                                 update({
                                   moqTiers: (sheet.moqTiers ?? []).filter((entry) => entry.id !== tier.id),
-                                })
-                              }
+                                });
+                              }}
                             >
                               <Trash2 className="size-4 text-danger" aria-hidden />
                             </Button>
@@ -923,7 +1053,7 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                     result.baseUnitFob,
                     result.landedCurrency,
                     setMoqTier,
-                    draftHandlers,
+                    fieldHelpers,
                     true,
                   );
                   return (
@@ -936,11 +1066,12 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                         <Button
                           variant="quiet"
                           aria-label={`Remove tier ${index + 1}`}
-                          onPress={() =>
+                          onPress={() => {
+                            clearFieldPrefix(`${tier.id}-`);
                             update({
                               moqTiers: (sheet.moqTiers ?? []).filter((entry) => entry.id !== tier.id),
-                            })
-                          }
+                            });
+                          }}
                         >
                           <Trash2 className="size-4 text-danger" aria-hidden />
                         </Button>
@@ -1010,51 +1141,48 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
             </h3>
             <div className="grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
               {(isStaff ? STAFF_OTHER_COSTS : BRAND_OTHER_COSTS).map(([key, label]) => (
-                <label key={key} className="flex flex-col gap-2">
-                  <span className="text-body font-semibold text-text">{label}</span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    aria-label={label}
-                    className={inputStyle}
-                    value={numValue(key, key === 'labourCmt' ? (staffSheet?.labourCmt ?? null) : sheet[key])}
-                    onChange={(e) =>
-                      onNumChange(key, e.target.value, (val) => update({ [key]: val } as Partial<CostingSheet>))
-                    }
-                    onBlur={() => onNumBlur(key)}
-                  />
-                </label>
+                <div key={key} className="flex flex-col">
+                  <label className="flex flex-col gap-2">
+                    <span className="text-body font-semibold text-text">{label}</span>
+                    <input
+                      aria-label={label}
+                      {...numFieldProps(
+                        key,
+                        key === 'labourCmt' ? (staffSheet?.labourCmt ?? null) : sheet[key],
+                        (val) => update({ [key]: val } as Partial<CostingSheet>),
+                      )}
+                    />
+                  </label>
+                  {renderFieldError(key)}
+                </div>
               ))}
               {staffSheet && (
                 <>
-                  <label className="flex flex-col gap-2">
-                    <span className="text-body font-semibold text-text">Overhead %</span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      className={inputStyle}
-                      value={numValue('overheadPct', staffSheet.overheadPct)}
-                      onChange={(e) =>
-                        onNumChange('overheadPct', e.target.value, (val) =>
-                          update({ overheadPct: Math.min(500, val ?? 0) }),
-                        )
-                      }
-                      onBlur={() => onNumBlur('overheadPct')}
-                    />
-                  </label>
-                  <label className="flex flex-col gap-2">
-                    <span className="text-body font-semibold text-text">Margin on price %</span>
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      className={inputStyle}
-                      value={numValue('marginPct', staffSheet.marginPct)}
-                      onChange={(e) =>
-                        onNumChange('marginPct', e.target.value, (val) => update({ marginPct: Math.min(95, val ?? 0) }))
-                      }
-                      onBlur={() => onNumBlur('marginPct')}
-                    />
-                  </label>
+                  <div className="flex flex-col">
+                    <label className="flex flex-col gap-2">
+                      <span className="text-body font-semibold text-text">Overhead %</span>
+                      <input
+                        {...numFieldProps(
+                          'overheadPct',
+                          staffSheet.overheadPct,
+                          (val) => update({ overheadPct: val ?? 0 }),
+                          { max: 500 },
+                        )}
+                      />
+                    </label>
+                    {renderFieldError('overheadPct')}
+                  </div>
+                  <div className="flex flex-col">
+                    <label className="flex flex-col gap-2">
+                      <span className="text-body font-semibold text-text">Margin on price %</span>
+                      <input
+                        {...numFieldProps('marginPct', staffSheet.marginPct, (val) => update({ marginPct: val ?? 0 }), {
+                          max: 95,
+                        })}
+                      />
+                    </label>
+                    {renderFieldError('marginPct')}
+                  </div>
                 </>
               )}
             </div>
@@ -1102,7 +1230,10 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                         <Button
                           variant="quiet"
                           aria-label={`Remove quote ${index + 1}`}
-                          onPress={() => update({ quotes: sheet.quotes.filter((entry) => entry.id !== quote.id) })}
+                          onPress={() => {
+                            clearFieldPrefix(`${quote.id}-`);
+                            update({ quotes: sheet.quotes.filter((entry) => entry.id !== quote.id) });
+                          }}
                         >
                           <Trash2 className="size-4 text-danger" aria-hidden />
                         </Button>
@@ -1113,20 +1244,18 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           value={quote.party}
                           onChange={(party) => setQuote(quote.id, { party: party.slice(0, 140) })}
                         />
-                        <label className="flex flex-col gap-2">
-                          <span className="text-body font-semibold text-text">Price ({sheet.quoteCurrency})</span>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            aria-label={`Quote ${index + 1} price`}
-                            className={inputStyle}
-                            value={numValue(`${quote.id}-price`, quote.price)}
-                            onChange={(e) =>
-                              onNumChange(`${quote.id}-price`, e.target.value, (price) => setQuote(quote.id, { price }))
-                            }
-                            onBlur={() => onNumBlur(`${quote.id}-price`)}
-                          />
-                        </label>
+                        <div className="flex flex-col">
+                          <label className="flex flex-col gap-2">
+                            <span className="text-body font-semibold text-text">Price ({sheet.quoteCurrency})</span>
+                            <input
+                              aria-label={`Price (${sheet.quoteCurrency}), quote ${index + 1}`}
+                              {...numFieldProps(`${quote.id}-price`, quote.price, (price) =>
+                                setQuote(quote.id, { price }),
+                              )}
+                            />
+                          </label>
+                          {renderFieldError(`${quote.id}-price`)}
+                        </div>
                         <SelectWithCustom
                           label={`Quote ${index + 1} terms`}
                           options={INCOTERMS.map((term) => ({ id: term, label: term }))}
@@ -1138,40 +1267,33 @@ export function CostingPage({ project, mode = 'staff', onDirtyChange }: CostingP
                           onSelectChange={(key) => setQuote(quote.id, { incoterm: key as FactoryQuote['incoterm'] })}
                           onCustomChange={(customIncotermLabel) => setQuote(quote.id, { customIncotermLabel })}
                         />
-                        <label className="flex flex-col gap-2">
-                          <span className="text-body font-semibold text-text">MOQ</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            aria-label={`Quote ${index + 1} MOQ`}
-                            className={inputStyle}
-                            value={numValue(`${quote.id}-moq`, quote.moq)}
-                            onChange={(e) =>
-                              onNumChange(`${quote.id}-moq`, e.target.value, (val) =>
-                                setQuote(quote.id, { moq: val === null ? null : Math.round(val) }),
-                              )
-                            }
-                            onBlur={() => onNumBlur(`${quote.id}-moq`)}
-                          />
-                        </label>
-                        <label className="flex flex-col gap-2">
-                          <span className="text-body font-semibold text-text">Lead time (days)</span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            aria-label={`Quote ${index + 1} lead time`}
-                            className={inputStyle}
-                            value={numValue(`${quote.id}-lead`, quote.leadTimeDays)}
-                            onChange={(e) =>
-                              onNumChange(`${quote.id}-lead`, e.target.value, (val) =>
-                                setQuote(quote.id, {
-                                  leadTimeDays: val === null ? null : Math.round(val),
-                                }),
-                              )
-                            }
-                            onBlur={() => onNumBlur(`${quote.id}-lead`)}
-                          />
-                        </label>
+                        <div className="flex flex-col">
+                          <label className="flex flex-col gap-2">
+                            <span className="text-body font-semibold text-text">MOQ</span>
+                            <input
+                              aria-label={`MOQ, quote ${index + 1}`}
+                              {...numFieldProps(`${quote.id}-moq`, quote.moq, (moq) => setQuote(quote.id, { moq }), {
+                                integer: true,
+                              })}
+                            />
+                          </label>
+                          {renderFieldError(`${quote.id}-moq`)}
+                        </div>
+                        <div className="flex flex-col">
+                          <label className="flex flex-col gap-2">
+                            <span className="text-body font-semibold text-text">Lead time (days)</span>
+                            <input
+                              aria-label={`Lead time (days), quote ${index + 1}`}
+                              {...numFieldProps(
+                                `${quote.id}-lead`,
+                                quote.leadTimeDays,
+                                (leadTimeDays) => setQuote(quote.id, { leadTimeDays }),
+                                { integer: true },
+                              )}
+                            />
+                          </label>
+                          {renderFieldError(`${quote.id}-lead`)}
+                        </div>
                       </div>
                     </li>
                   );

@@ -56,9 +56,9 @@ test('costing meets the rules at six widths with zero sideways scroll at 320px',
       await expect(panel.getByRole('textbox', { name: 'Margin on price %', exact: true })).toBeVisible();
 
       await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
-      const mobileMinQty = panel.getByLabel('Tier 1 minimum quantity');
-      const mobileTargetFob = panel.getByLabel('Tier 1 target FOB');
-      const mobileCostAdj = panel.getByLabel('Tier 1 unit cost adjustment');
+      const mobileMinQty = panel.getByLabel('Min qty, tier 1');
+      const mobileTargetFob = panel.getByLabel(/^Target FOB \([^)]+\), tier 1$/);
+      const mobileCostAdj = panel.getByLabel('Cost adj., tier 1');
       await expect(mobileMinQty).toBeVisible();
       await expect(mobileTargetFob).toBeVisible();
       await expect(mobileTargetFob).toHaveAttribute('placeholder', '0.00');
@@ -111,9 +111,9 @@ test('staff saves full costing, and a brand customer sees target costing with MO
   await expect(panel.getByRole('textbox', { name: 'Margin on price %', exact: true })).toBeVisible();
 
   await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
-  const desktopMinQty = panel.getByLabel('Tier 1 minimum quantity');
-  const desktopTargetFob = panel.getByLabel('Tier 1 target FOB');
-  const desktopCostAdj = panel.getByLabel('Tier 1 unit cost adjustment');
+  const desktopMinQty = panel.getByLabel('Min qty, tier 1');
+  const desktopTargetFob = panel.getByLabel(/^Target FOB \([^)]+\), tier 1$/);
+  const desktopCostAdj = panel.getByLabel('Cost adj., tier 1');
   await expect(desktopMinQty).toBeVisible();
   await expect(desktopTargetFob).toBeVisible();
   await expect(desktopTargetFob).toHaveAttribute('placeholder', '600.00');
@@ -153,6 +153,86 @@ test('staff saves full costing, and a brand customer sees target costing with MO
     headers: devHeaders('customer_alpha'),
   });
   expect(otherRes.status()).toBe(403);
+});
+
+test('costing tables have captions and row headers, labels match accessible names, and invalid numbers persist with inline errors', async ({
+  page,
+}, testInfo) => {
+  await signInAs(page, 'run_staff');
+  const pack = await makePack(page, 'run_staff');
+  await openPack(page, pack.id);
+  await goToStep(page, 'Costing (staff only)');
+
+  const panel = page.getByTestId('costing-panel');
+  await panel.getByRole('button', { name: 'Add line' }).click();
+  await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
+  await panel.getByRole('button', { name: 'Add quote' }).click();
+
+  if (testInfo.project.name === 'desktop') {
+    const materialsTable = panel.getByRole('table', { name: 'Materials and trims' });
+    await expect(materialsTable).toBeVisible();
+    await expect(materialsTable.locator('caption')).toHaveText('Materials and trims');
+    await expect(materialsTable.locator('tbody tr').first().locator('th[scope="row"]')).toHaveCount(1);
+
+    const moqTable = panel.getByRole('table', { name: 'MOQ quantity breaks' });
+    await expect(moqTable).toBeVisible();
+    await expect(moqTable.locator('caption')).toHaveText('MOQ quantity breaks');
+    await expect(moqTable.locator('tbody tr').first().locator('th[scope="row"]')).toHaveCount(1);
+
+    await expect(panel.getByRole('textbox', { name: 'Tier label, tier 1', exact: true })).toBeVisible();
+  }
+
+  // Landed costs: accessible names match visible labels exactly
+  await expect(panel.getByRole('textbox', { name: /^Freight per unit \([^)]+\)$/ })).toBeVisible();
+  const dutyInput = panel.getByRole('textbox', { name: 'Duty %', exact: true });
+  await expect(dutyInput).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: /^Insurance per unit \([^)]+\)$/ })).toBeVisible();
+
+  // MOQ tier inputs: accessible names start with visible labels on both desktop and phone
+  await expect(panel.getByRole('textbox', { name: 'Min qty, tier 1', exact: true })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: /^Target FOB \([^)]+\), tier 1$/ })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Cost adj., tier 1', exact: true })).toBeVisible();
+
+  // Quote inputs: accessible names start with visible labels including currency and (days)
+  await expect(panel.getByRole('textbox', { name: /^Price \([^)]+\), quote 1$/ })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'MOQ, quote 1', exact: true })).toBeVisible();
+  await expect(panel.getByRole('textbox', { name: 'Lead time (days), quote 1', exact: true })).toBeVisible();
+
+  // Invalid text persists on blur with aria-invalid + aria-describedby, and blocks save
+  await dutyInput.fill('abc');
+  await dutyInput.blur();
+  await expect(dutyInput).toHaveValue('abc');
+  await expect(dutyInput).toHaveAttribute('aria-invalid', 'true');
+  const dutyErrId = await dutyInput.getAttribute('aria-describedby');
+  expect(dutyErrId).toBeTruthy();
+  await expect(page.locator(`#${dutyErrId}`)).toHaveText('Enter a valid number.');
+
+  await panel.getByRole('button', { name: 'Save costing' }).click();
+  await expect(panel.getByRole('alert')).toContainText('Fix the highlighted number before saving.');
+  await expect(dutyInput).toBeFocused();
+
+  // Upper bound validation
+  await dutyInput.fill('250');
+  await dutyInput.blur();
+  await expect(dutyInput).toHaveValue('250');
+  await expect(page.locator(`#${dutyErrId}`)).toHaveText('Enter 200 or less.');
+
+  // Valid decimal comma clears error and normalizes on blur
+  await dutyInput.fill('12,5');
+  await dutyInput.blur();
+  await expect(dutyInput).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(dutyInput).toHaveValue('12.5');
+
+  // Removing a row with an error clears stale validation state so save succeeds
+  const amountInput = panel.getByLabel('Amount, line 1');
+  await amountInput.fill('-5');
+  await amountInput.blur();
+  await expect(amountInput).toHaveAttribute('aria-invalid', 'true');
+  await expect(panel.getByText('Enter 0 or more.')).toBeVisible();
+  await panel.getByRole('button', { name: 'Remove line 1' }).click();
+
+  await panel.getByRole('button', { name: 'Save costing' }).click();
+  await expect(panel.getByRole('status')).toContainText('Costing saved');
 });
 
 test('target costing avoids document overflow at 1024px to 1280px, keeps Line and Tier label readable, and aligns form grids', async ({
@@ -205,7 +285,7 @@ test('target costing avoids document overflow at 1024px to 1280px, keeps Line an
   const metrics = await page.evaluate(() => {
     const root = document.querySelector('[data-testid="costing-panel"]');
     const lineInput = root?.querySelector<HTMLInputElement>('input[aria-label="Line 1 description"]');
-    const tierInput = root?.querySelector<HTMLInputElement>('input[aria-label="Tier 1 label"]');
+    const tierInput = root?.querySelector<HTMLInputElement>('input[aria-label="Tier label, tier 1"]');
 
     const srRemoveChecks = Array.from(root?.querySelectorAll('th span.sr-only') ?? []).map((span) => {
       const th = span.closest('th');
@@ -272,7 +352,7 @@ test('target costing avoids document overflow at 1024px to 1280px, keeps Line an
 
   expect(metrics.scrollWidth, 'document scrollWidth at 1280x800').toBeLessThanOrEqual(metrics.innerWidth);
   expect(metrics.lineInputWidth, 'Line 1 description input width at 1280x800').toBeGreaterThanOrEqual(220);
-  expect(metrics.tierInputWidth, 'Tier 1 label input width at 1280x800').toBeGreaterThanOrEqual(140);
+  expect(metrics.tierInputWidth, 'Tier label, tier 1 input width at 1280x800').toBeGreaterThanOrEqual(140);
   expect(metrics.srRemoveChecks.length).toBe(2);
   for (const check of metrics.srRemoveChecks) {
     expect(check.insideTh, `sr-only "${check.text}" inside th`).toBe(true);

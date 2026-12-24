@@ -13,6 +13,7 @@ import { AccountSessionService, SESSION_COOKIE_NAME } from '../server/securitySe
 import { OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
+import { parseSignedNumber, validateCostingNumber } from '../ui/editor/costing/costingHelpers';
 import { must } from './testHelpers.ts';
 
 test('cost per garment adds waste, other costs and overhead, prices on margin and converts at the typed rate', () => {
@@ -126,6 +127,40 @@ test('only staff and admin can read or save costing, stale saves are refused, an
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('validateCostingNumber handles empty strings, decimal commas, negatives, integers, and bounds', () => {
+  assert.deepEqual(validateCostingNumber(''), { value: null });
+  assert.deepEqual(validateCostingNumber('   '), { value: null });
+  assert.deepEqual(validateCostingNumber('', { required: true }), { error: 'Enter a number.' });
+  assert.deepEqual(validateCostingNumber('', { required: true, min: 1 }), { error: 'Enter at least 1.' });
+
+  assert.deepEqual(validateCostingNumber('12,5'), { value: 12.5 });
+  assert.deepEqual(validateCostingNumber('0,75'), { value: 0.75 });
+  assert.deepEqual(validateCostingNumber('12.'), { value: 12 });
+  assert.deepEqual(validateCostingNumber('1,2,3'), { error: 'Enter a valid number.' });
+  assert.deepEqual(validateCostingNumber('abc'), { error: 'Enter a valid number.' });
+  assert.deepEqual(validateCostingNumber('1e5'), { error: 'Enter a valid number.' });
+
+  assert.deepEqual(validateCostingNumber('-5'), { error: 'Enter 0 or more.' });
+  assert.deepEqual(validateCostingNumber('-5,5', { allowNegative: true }), { value: -5.5 });
+  assert.deepEqual(validateCostingNumber('-', { allowNegative: true }), { error: 'Enter a valid number.' });
+  assert.equal(parseSignedNumber('-2,5'), -2.5);
+  assert.equal(parseSignedNumber('-'), null);
+
+  assert.deepEqual(validateCostingNumber('0'), { value: 0 });
+  assert.deepEqual(validateCostingNumber('0', { allowZero: false }), { error: 'Enter a number above 0.' });
+
+  assert.deepEqual(validateCostingNumber('300', { integer: true, min: 1 }), { value: 300 });
+  assert.deepEqual(validateCostingNumber('12.5', { integer: true }), { error: 'Enter a whole number.' });
+  assert.deepEqual(validateCostingNumber('0', { integer: true, min: 1 }), { error: 'Enter at least 1.' });
+
+  assert.deepEqual(validateCostingNumber('100', { max: 100 }), { value: 100 });
+  assert.deepEqual(validateCostingNumber('100.1', { max: 100 }), { error: 'Enter 100 or less.' });
+  assert.deepEqual(validateCostingNumber('200', { max: 200 }), { value: 200 });
+  assert.deepEqual(validateCostingNumber('201', { max: 200 }), { error: 'Enter 200 or less.' });
+  assert.deepEqual(validateCostingNumber('95', { max: 95 }), { value: 95 });
+  assert.deepEqual(validateCostingNumber('96', { max: 95 }), { error: 'Enter 95 or less.' });
 });
 
 test('brand viewers can read brand costing but cannot mutate costing via store or production HTTP API, while brand owners and editors can save', async () => {

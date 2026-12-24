@@ -2,18 +2,70 @@ import { type CostingResult, roundMoney } from '../../../domain/costingEngine';
 import type { CostingAudience, CostingSheetLike } from '../../../domain/costingSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
 
+export type CostingNumberOptions = {
+  allowNegative?: boolean;
+  allowZero?: boolean;
+  integer?: boolean;
+  min?: number;
+  max?: number;
+  required?: boolean;
+};
+
+export type CostingNumberResult = { value: number | null } | { error: string };
+
+const COSTING_NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
+
+/** Validates a numeric costing input and returns either the parsed number/null or a concise error message. */
+export function validateCostingNumber(text: string, options: CostingNumberOptions = {}): CostingNumberResult {
+  const { allowNegative = false, allowZero = true, integer = false, min, max, required = false } = options;
+  const trimmed = text.trim();
+  if (trimmed === '') {
+    if (required) {
+      return { error: min !== undefined ? `Enter at least ${min}.` : 'Enter a number.' };
+    }
+    return { value: null };
+  }
+
+  const normalized = trimmed.replace(',', '.');
+  if (!COSTING_NUMBER_PATTERN.test(normalized)) {
+    return { error: integer ? 'Enter a whole number.' : 'Enter a valid number.' };
+  }
+
+  const value = Number(normalized);
+  if (!Number.isFinite(value)) {
+    return { error: integer ? 'Enter a whole number.' : 'Enter a valid number.' };
+  }
+
+  if (min !== undefined && min > 0 && value < min) {
+    return { error: `Enter at least ${min}.` };
+  }
+  if (!allowNegative && value < 0) {
+    return { error: 'Enter 0 or more.' };
+  }
+  if (!allowZero && value === 0) {
+    return { error: 'Enter a number above 0.' };
+  }
+  if (integer && !Number.isInteger(value)) {
+    return { error: 'Enter a whole number.' };
+  }
+  if (min !== undefined && value < min) {
+    return { error: `Enter at least ${min}.` };
+  }
+  if (max !== undefined && value > max) {
+    return { error: `Enter ${max} or less.` };
+  }
+
+  return { value };
+}
+
 export function parseNonNegativeNumber(text: string): number | null {
-  const trimmed = text.trim().replace(',', '.');
-  if (!trimmed) return null;
-  const value = Number(trimmed);
-  return Number.isFinite(value) && value >= 0 ? value : null;
+  const parsed = validateCostingNumber(text);
+  return 'value' in parsed ? parsed.value : null;
 }
 
 export function parseSignedNumber(text: string): number | null {
-  const trimmed = text.trim().replace(',', '.');
-  if (!trimmed || trimmed === '-' || trimmed === '+') return null;
-  const value = Number(trimmed);
-  return Number.isFinite(value) ? value : null;
+  const parsed = validateCostingNumber(text, { allowNegative: true });
+  return 'value' in parsed ? parsed.value : null;
 }
 
 export function formatMoney(value: number | null, currency: string): string {
