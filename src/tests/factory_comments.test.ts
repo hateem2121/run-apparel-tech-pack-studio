@@ -11,8 +11,15 @@ import {
   parseFactoryCommentFile,
 } from '../domain/factoryCommentEngine';
 import { FactoryCommentSchema } from '../domain/factoryCommentSchemas';
-import { translateFactoryStatus, translateFactoryText, translatePlaceHeading } from '../domain/factoryTranslation';
+import {
+  protectTranslationTokens,
+  restoreTranslationTokens,
+  translateFactoryStatus,
+  translateFactoryText,
+  translatePlaceHeading,
+} from '../domain/factoryTranslation';
 import { createFictionalDemoProjectFixture } from '../domain/manufacturingEngine';
+import { type FactoryCommentTranslationProvider, FactoryTranslationService } from '../server/factoryTranslationService';
 import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
@@ -724,6 +731,398 @@ test('factory translation translates headings and comments without mutating sour
   assert.ok(zh.includes('@sora.takahashi'), 'preserves @mention');
   assert.ok(zh.includes('胸宽'), 'translates garment term');
   assert.equal(translateFactoryText(source, 'en'), source, 'switching back to en returns exact original');
+
+  // Token protection & restoration preserves @mentions, POM-* codes, and numeric measurements
+  const complex = '@sarah Please check POM-O01 chest width +1.5 cm and +/- 0.5 in (320 gsm) vs 3/4" seam (5% shrink).';
+  const { protectedText, tokens } = protectTranslationTokens(complex);
+  assert.ok(!protectedText.includes('@sarah'));
+  assert.ok(!protectedText.includes('POM-O01'));
+  assert.ok(!protectedText.includes('+1.5 cm'));
+  assert.ok(!protectedText.includes('+/- 0.5 in'));
+  assert.ok(!protectedText.includes('320 gsm'));
+  assert.ok(!protectedText.includes('3/4"'));
+  assert.ok(!protectedText.includes('5%'));
+  assert.equal(restoreTranslationTokens(protectedText, tokens), complex);
+
+  // Guard against polynomial ReDoS on long digit runs
+  const start = performance.now();
+  const pathological = '0'.repeat(40_000);
+  const pathologicalResult = protectTranslationTokens(pathological);
+  const elapsedMs = performance.now() - start;
+  assert.equal(pathologicalResult.protectedText, pathological);
+  assert.equal(pathologicalResult.tokens.length, 0);
+  assert.ok(elapsedMs < 250, `expected linear-time token protection, took ${elapsedMs.toFixed(1)}ms`);
+});
+
+test('factory comment @mentions and replies dispatch role-scoped alerts and emails with strict tenant isolation', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-factory-mentions-alerts-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const store = new SqliteTechPackStore(dbPath);
+  store.seedDevelopmentStarterIfEmpty();
+  const now = new Date().toISOString();
+
+  // Seed organizations and active users across customer, staff, admin, factory A (shared), and factory B (unshared)
+  store.driver.exec(`
+    INSERT INTO organizations (id, name, slug, organization_type, status, created_at, updated_at)
+    VALUES
+      ('org_factory_a', 'Shenzhen Knitwear', 'shenzhen-knitwear', 'factory', 'active', '${now}', '${now}'),
+      ('org_factory_b', 'Unrelated Factory', 'unrelated-factory', 'factory', 'active', '${now}', '${now}');
+    INSERT INTO users (id, email, display_name, password_hash, password_salt, role, organization_id, organization_name, status, is_org_owner, created_at, updated_at)
+    VALUES
+      ('usr_brand_sarah', 'sarah@alpha.example', 'Sarah Chen', 'h', 's', 'customer', 'org_customer_alpha', 'Atelier Alpha Studio', 'active', 1, '${now}', '${now}'),
+      ('usr_staff_sora', 'sora@wear-run.example', 'Sora Takahashi', 'h', 's', 'staff', 'org_run_apparel_internal', 'RUN APPAREL', 'active', 0, '${now}', '${now}'),
+      ('usr_admin_alex', 'alex@wear-run.example', 'Alex Admin', 'h', 's', 'admin', 'org_run_apparel_internal', 'RUN APPAREL', 'active', 1, '${now}', '${now}'),
+      ('usr_fac_linh', 'linh@shenzhen.example', 'Linh Tran', 'h', 's', 'factory', 'org_factory_a', 'Shenzhen Knitwear', 'active', 1, '${now}', '${now}'),
+      ('usr_fac_other', 'other@unrelated.example', 'Other Factory', 'h', 's', 'factory', 'org_factory_b', 'Unrelated Factory', 'active', 1, '${now}', '${now}');
+  `);
+
+  const brandSarah = {
+    userId: 'usr_brand_sarah',
+    displayName: 'Sarah Chen',
+    email: 'sarah@alpha.example',
+    role: 'customer' as const,
+    organizationId: 'org_customer_alpha',
+    organizationName: 'Atelier Alpha Studio',
+    isDevelopmentFixture: false,
+  };
+  const staffSora = {
+    userId: 'usr_staff_sora',
+    displayName: 'Sora Takahashi',
+    email: 'sora@wear-run.example',
+    role: 'staff' as const,
+    organizationId: 'org_run_apparel_internal',
+    organizationName: 'RUN APPAREL',
+    isDevelopmentFixture: false,
+  };
+  const adminAlex = {
+    userId: 'usr_admin_alex',
+    displayName: 'Alex Admin',
+    email: 'alex@wear-run.example',
+    role: 'admin' as const,
+    organizationId: 'org_run_apparel_internal',
+    organizationName: 'RUN APPAREL',
+    isDevelopmentFixture: false,
+  };
+  const factoryLinh = {
+    userId: 'usr_fac_linh',
+    displayName: 'Linh Tran',
+    email: 'linh@shenzhen.example',
+    role: 'factory' as const,
+    organizationId: 'org_factory_a',
+    organizationName: 'Shenzhen Knitwear',
+    isDevelopmentFixture: false,
+  };
+  const factoryOther = {
+    userId: 'usr_fac_other',
+    displayName: 'Other Factory',
+    email: 'other@unrelated.example',
+    role: 'factory' as const,
+    organizationId: 'org_factory_b',
+    organizationName: 'Unrelated Factory',
+    isDevelopmentFixture: false,
+  };
+
+  const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+  const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+  const { AccountSessionService } = await import('../server/securityService');
+  const accountSvc = new AccountSessionService(store.driver);
+  const workflow = new SubmissionWorkflowService(
+    store,
+    new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    accountSvc,
+  );
+
+  try {
+    const project = await store.createProject(brandSarah, {
+      styleCode: 'RUN-204',
+      styleName: 'Heavyweight Hoodie',
+      categoryId: 'jackets_outerwear',
+    });
+    await workflow.createSubmission(brandSarah, project.id, {
+      customerNotes: 'Ready for factory review',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    await store.setFactorySharing(staffSora, project.id, ['org_factory_a']);
+
+    // 1. Factory posts a comment mentioning Sarah (customer), Sora (staff), Alex (admin), self (should skip), and Other Factory (should block)
+    const comment = await store.addFactoryAccountComment(factoryLinh, project.id, {
+      about: 'POM-O01 Chest width',
+      text: '@sarah.chen @sora.takahashi @alex.admin @linh.tran @other.factory M码样衣水洗后胸宽比POM-O01宽1.5 cm',
+      mentions: [
+        { userId: 'usr_brand_sarah', displayName: 'Sarah Chen', handle: 'sarah.chen' },
+        { userId: 'usr_staff_sora', displayName: 'Sora Takahashi', handle: 'sora.takahashi' },
+        { userId: 'usr_admin_alex', displayName: 'Alex Admin', handle: 'alex.admin' },
+        { userId: 'usr_fac_linh', displayName: 'Linh Tran', handle: 'linh.tran' },
+        { userId: 'usr_fac_other', displayName: 'Other Factory', handle: 'other.factory' },
+      ],
+    });
+    const dispatchRes = await workflow.notifyFactoryCommentActivity(factoryLinh, {
+      projectId: project.id,
+      comment,
+    });
+    assert.equal(dispatchRes.warnings.length, 0);
+    assert.equal(dispatchRes.dispatchedCount, 3, 'dispatches to customer, staff, and admin only');
+
+    // Sarah (customer) sees unread mention alert with deep link to Samples + commentId
+    const sarahAlerts = await workflow.listNotifications(brandSarah);
+    const sarahMention = sarahAlerts.notifications.find((n) => n.eventType === 'factory_comment_mentioned');
+    assert.ok(sarahMention, 'customer receives factory_comment_mentioned alert');
+    assert.ok(sarahMention.actionUrl.includes('place=samples'));
+    assert.ok(sarahMention.actionUrl.includes(`comment=${encodeURIComponent(comment.id)}`));
+
+    // Staff & admin receive mention alerts
+    const soraAlerts = await workflow.listNotifications(staffSora);
+    assert.ok(
+      soraAlerts.notifications.some(
+        (n) => n.eventType === 'factory_comment_mentioned' && n.recipientUserId === 'usr_staff_sora',
+      ),
+    );
+    const alexAlerts = await workflow.listNotifications(adminAlex);
+    assert.ok(
+      alexAlerts.notifications.some(
+        (n) => n.eventType === 'factory_comment_mentioned' && n.recipientUserId === 'usr_admin_alex',
+      ),
+    );
+
+    // Author (Linh) was skipped; unshared factory (Other Factory) was strictly isolated
+    const linhAlertsBeforeReply = await workflow.listNotifications(factoryLinh);
+    assert.equal(linhAlertsBeforeReply.notifications.length, 0, 'author is skipped for own mention');
+    const otherAlerts = await workflow.listNotifications(factoryOther);
+    assert.equal(otherAlerts.notifications.length, 0, 'unshared factory never receives alerts');
+
+    // 2. Brand designer replies and mentions factory lead Linh
+    const updatedComment = await store.addFactoryCommentReply(brandSarah, project.id, comment.id, {
+      text: '@linh.tran Yes, please tighten chest width by 1.5 cm to match POM-O01.',
+      mentions: [{ userId: 'usr_fac_linh', displayName: 'Linh Tran', handle: 'linh.tran' }],
+    });
+    const reply = updatedComment.replies?.at(-1);
+    assert.ok(reply);
+    await workflow.notifyFactoryCommentActivity(brandSarah, {
+      projectId: project.id,
+      comment: updatedComment,
+      reply,
+    });
+
+    // Factory user Linh reads unread mention alert and marks it read
+    const linhAlerts = await workflow.listNotifications(factoryLinh);
+    assert.equal(linhAlerts.unreadCount, 1);
+    assert.equal(linhAlerts.notifications.length, 1);
+    assert.equal(linhAlerts.notifications[0].eventType, 'factory_comment_mentioned');
+    assert.ok(linhAlerts.notifications[0].actionUrl.includes(`comment=${encodeURIComponent(comment.id)}`));
+
+    const remainingUnread = await workflow.markNotificationRead(factoryLinh, linhAlerts.notifications[0].id);
+    assert.equal(remainingUnread, 0, 'factory user can mark mention alert read');
+
+    // Verify emails were queued in dev outbox without leaking BOM/POM table values
+    const outbox = await accountSvc.listDevEmailOutbox(adminAlex);
+    const linhEmail = outbox.find((m) => m.recipientEmail === 'linh@shenzhen.example');
+    const sarahEmail = outbox.find((m) => m.recipientEmail === 'sarah@alpha.example');
+    assert.ok(linhEmail, 'factory mention email dispatched');
+    assert.ok(sarahEmail, 'brand mention email dispatched');
+    assert.ok(linhEmail.previewBodyText.includes('Confidential BOM/POM values omitted'));
+    assert.ok(!outbox.some((m) => m.recipientEmail === 'other@unrelated.example'), 'unshared factory gets no email');
+  } finally {
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('POST /api/v1/translations/factory-comment supports cached bidirectional translation, rate limits, and graceful fallback', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-factory-translate-http-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const store = new SqliteTechPackStore(dbPath);
+  store.seedDevelopmentStarterIfEmpty();
+
+  let providerCalls = 0;
+  const mockProvider: FactoryCommentTranslationProvider = {
+    name: 'mock_mt',
+    isConfigured: true,
+    async translate({ text, targetLanguage }) {
+      providerCalls++;
+      if (targetLanguage === 'en') {
+        return {
+          translatedText: `${text.replace('水洗后胸宽偏宽', 'The chest width after wash is wider')}`,
+          detectedSourceLanguage: 'zh',
+        };
+      }
+      return {
+        translatedText: `MT(${targetLanguage}): ${text}`,
+        detectedSourceLanguage: 'en',
+      };
+    },
+  };
+
+  const { createTechPackExpressApp } = await import('../../server');
+  const translationSvc = new FactoryTranslationService(store.driver, {
+    provider: mockProvider,
+    maxRequestsPerMinutePerWorkspace: 5,
+  });
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    translationService: translationSvc,
+    autoBackup: null,
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      ALLOW_DEV_AUTH_FIXTURES: 'true',
+    },
+  });
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. English -> Vietnamese preserves @mention, POM-O01, and 1.5 cm
+    const enToVi = await fetch(`${baseUrl}/api/v1/translations/factory-comment`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-dev-actor-fixture': 'run_staff',
+      },
+      body: JSON.stringify({
+        text: '@linh Please tighten chest width by 1.5 cm to match POM-O01.',
+        targetLanguage: 'vi',
+      }),
+    });
+    assert.equal(enToVi.status, 200);
+    const viData = (await enToVi.json()) as {
+      available: boolean;
+      cached: boolean;
+      translatedText: string;
+      detectedSourceLanguage: string;
+    };
+    assert.equal(viData.available, true);
+    assert.equal(viData.cached, false);
+    assert.ok(viData.translatedText.includes('@linh'));
+    assert.ok(viData.translatedText.includes('POM-O01'));
+    assert.ok(viData.translatedText.includes('1.5 cm'));
+    assert.equal(providerCalls, 1);
+
+    // 2. Repeat request serves from SQLite cache without extra provider call
+    const repeatVi = await fetch(`${baseUrl}/api/v1/translations/factory-comment`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-dev-actor-fixture': 'run_staff',
+      },
+      body: JSON.stringify({
+        text: '@linh Please tighten chest width by 1.5 cm to match POM-O01.',
+        targetLanguage: 'vi',
+      }),
+    });
+    assert.equal(repeatVi.status, 200);
+    const repeatData = (await repeatVi.json()) as { available: boolean; cached: boolean; translatedText: string };
+    assert.equal(repeatData.cached, true);
+    assert.equal(repeatData.translatedText, viData.translatedText);
+    assert.equal(providerCalls, 1, 'cached translation must not call provider again');
+
+    // 3. Bidirectional Chinese -> English translation
+    const zhToEn = await fetch(`${baseUrl}/api/v1/translations/factory-comment`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-dev-actor-fixture': 'run_staff',
+      },
+      body: JSON.stringify({
+        text: '@sarah 水洗后胸宽偏宽 1.5 cm (POM-O01)',
+        targetLanguage: 'en',
+      }),
+    });
+    assert.equal(zhToEn.status, 200);
+    const enData = (await zhToEn.json()) as {
+      available: boolean;
+      translatedText: string;
+      detectedSourceLanguage: string;
+    };
+    assert.equal(enData.available, true);
+    assert.equal(enData.detectedSourceLanguage, 'zh');
+    assert.ok(enData.translatedText.includes('The chest width after wash is wider'));
+    assert.ok(enData.translatedText.includes('@sarah'));
+    assert.ok(enData.translatedText.includes('POM-O01'));
+    assert.ok(enData.translatedText.includes('1.5 cm'));
+
+    // 4. Rejects payload > 2000 chars
+    const oversized = await fetch(`${baseUrl}/api/v1/translations/factory-comment`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-dev-actor-fixture': 'run_staff',
+      },
+      body: JSON.stringify({
+        text: 'a'.repeat(2001),
+        targetLanguage: 'es',
+      }),
+    });
+    assert.equal(oversized.status, 400);
+
+    // 5. Enforces per-workspace rate limit (5 requests/min configured above; 3 already made)
+    for (let i = 0; i < 2; i++) {
+      const okRes = await fetch(`${baseUrl}/api/v1/translations/factory-comment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-dev-actor-fixture': 'run_staff' },
+        body: JSON.stringify({ text: `Sample check ${i}`, targetLanguage: 'es' }),
+      });
+      assert.equal(okRes.status, 200);
+    }
+    const limitedRes = await fetch(`${baseUrl}/api/v1/translations/factory-comment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-dev-actor-fixture': 'run_staff' },
+      body: JSON.stringify({ text: 'One too many', targetLanguage: 'es' }),
+    });
+    assert.equal(limitedRes.status, 429);
+
+    // 6. Unconfigured provider returns graceful available: false without fake prefixes
+    const unconfiguredSvc = new FactoryTranslationService(store.driver, { env: {} });
+    const unconfiguredResult = await unconfiguredSvc.translateFactoryComment(DEV_FIXTURE_IDENTITIES.run_staff, {
+      text: 'Uncached sentence for fallback check',
+      targetLanguage: 'zh',
+    });
+    assert.equal(unconfiguredResult.available, false);
+    assert.equal(unconfiguredResult.reason, 'unconfigured');
+    assert.equal(unconfiguredResult.translatedText, null);
+
+    // 7. Route-level Express rate limiter blocks bursts before authorization
+    const unauthApp = createTechPackExpressApp({
+      projectStore: store,
+      translationService: unconfiguredSvc,
+      autoBackup: null,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        ALLOW_DEV_AUTH_FIXTURES: 'false',
+      },
+    });
+    const unauthServer = unauthApp.listen(0);
+    const unauthAddr = unauthServer.address();
+    const unauthPort = typeof unauthAddr === 'object' && unauthAddr ? unauthAddr.port : 0;
+    const unauthUrl = `http://127.0.0.1:${unauthPort}/api/v1/translations/factory-comment`;
+    try {
+      let saw429 = false;
+      for (let i = 0; i < 65; i++) {
+        const res = await fetch(unauthUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'test', targetLanguage: 'en' }),
+        });
+        if (res.status === 429) {
+          saw429 = true;
+          const body = (await res.json()) as { code?: string };
+          assert.equal(body.code, 'RATE_LIMITED');
+          break;
+        }
+        assert.equal(res.status, 401);
+      }
+      assert.equal(saw429, true, 'expected Express route-level rate limiter to return 429');
+    } finally {
+      await new Promise<void>((resolve) => unauthServer.close(() => resolve()));
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('factory comment validation, missing comment lookup, and optimistic concurrency retries', async () => {

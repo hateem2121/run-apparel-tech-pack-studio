@@ -1,5 +1,5 @@
 import { ArrowUpRight, AtSign, Languages, MessageSquarePlus, Send, Upload } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   commentsFromFile,
   createManualFactoryComment,
@@ -8,10 +8,10 @@ import {
 } from '../../../domain/factoryCommentEngine';
 import type { FactoryComment, FactoryCommentFile, FactoryCommentMention } from '../../../domain/factoryCommentSchemas';
 import {
+  getPortalLanguageLabel,
   PORTAL_LANGUAGES,
   type PortalLanguageCode,
   translateFactoryStatus,
-  translateFactoryText,
   translateFactoryUiLabel,
   translateTopicLabel,
 } from '../../../domain/factoryTranslation';
@@ -43,6 +43,8 @@ export type FactoryCommentsSectionProps = {
   onPortalLanguageChange?: (lang: PortalLanguageCode) => void;
   onFactoryCommentUpdated?: (comment: FactoryComment) => void;
   onNavigateToPom?: (pomId: string) => void;
+  focusCommentId?: string | null;
+  commentFocusRequest?: number;
   onChange(next: TechPackProject): void;
 };
 
@@ -120,6 +122,8 @@ export function FactoryCommentsSection({
   onPortalLanguageChange,
   onFactoryCommentUpdated,
   onNavigateToPom,
+  focusCommentId,
+  commentFocusRequest,
   onChange,
 }: FactoryCommentsSectionProps) {
   const baseId = useId();
@@ -147,14 +151,130 @@ export function FactoryCommentsSection({
   const [replySubmittingId, setReplySubmittingId] = useState<string | null>(null);
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
 
-  // Display-only translation toggle state
+  // Display-only server-backed bidirectional translation state
   const [localLanguage, setLocalLanguage] = useState<PortalLanguageCode>(portalLanguage);
   const [showOriginalByComment, setShowOriginalByComment] = useState<Record<string, boolean>>({});
+  const [translatedToEnglishByComment, setTranslatedToEnglishByComment] = useState<Record<string, boolean>>({});
+  const [translationsByKey, setTranslationsByKey] = useState<
+    Record<
+      string,
+      {
+        translatedText: string;
+        detectedSourceLanguage: string | null;
+        cached: boolean;
+        targetLanguage: PortalLanguageCode;
+      }
+    >
+  >({});
+  const [translatingCommentIds, setTranslatingCommentIds] = useState<Record<string, boolean>>({});
+  const [translationUnavailable, setTranslationUnavailable] = useState(false);
+  const [highlightedCommentId, setHighlightedCommentId] = useState<string | null>(null);
+  const translationsCacheRef = useRef(translationsByKey);
+  translationsCacheRef.current = translationsByKey;
+  const inFlightTranslationsRef = useRef<Map<string, Promise<boolean>>>(new Map());
+
   const activeLanguage = onPortalLanguageChange ? portalLanguage : localLanguage;
   const setLanguage = (next: PortalLanguageCode) => {
+    setTranslationUnavailable(false);
     if (onPortalLanguageChange) onPortalLanguageChange(next);
     else setLocalLanguage(next);
   };
+
+  // Focus & scroll target comment card when deep-linked from AlertsSheet
+  useEffect(() => {
+    if (!focusCommentId || commentFocusRequest === 0) return;
+    const card = document.querySelector<HTMLElement>(`[data-testid="factory-comment-card-${focusCommentId}"]`);
+    if (!card) return;
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedCommentId(focusCommentId);
+    const timer = window.setTimeout(() => {
+      setHighlightedCommentId((cur) => (cur === focusCommentId ? null : cur));
+    }, 3500);
+    return () => window.clearTimeout(timer);
+  }, [focusCommentId, commentFocusRequest]);
+
+  const requestTranslation = useCallback(
+    async (text: string, targetLanguage: PortalLanguageCode): Promise<boolean> => {
+      const trimmed = text.trim();
+      if (!trimmed) return true;
+      const cacheKey = `${targetLanguage}:${trimmed}`;
+      if (translationsCacheRef.current[cacheKey]) {
+        return true;
+      }
+      const existingPromise = inFlightTranslationsRef.current.get(cacheKey);
+      if (existingPromise) {
+        return existingPromise;
+      }
+      const promise = techPackApiClient
+        .translateFactoryComment({
+          text: trimmed,
+          targetLanguage,
+          projectId: project.id,
+        })
+        .then((res) => {
+          if (res.available && res.translatedText) {
+            setTranslationsByKey((prev) => ({
+              ...prev,
+              [cacheKey]: {
+                translatedText: res.translatedText as string,
+                detectedSourceLanguage: res.detectedSourceLanguage,
+                cached: res.cached,
+                targetLanguage: res.targetLanguage,
+              },
+            }));
+            setTranslationUnavailable(false);
+            return true;
+          }
+          setTranslationUnavailable(true);
+          return false;
+        })
+        .catch(() => {
+          setTranslationUnavailable(true);
+          return false;
+        })
+        .finally(() => {
+          inFlightTranslationsRef.current.delete(cacheKey);
+        });
+      inFlightTranslationsRef.current.set(cacheKey, promise);
+      return promise;
+    },
+    [project.id],
+  );
+
+  const translateCommentThread = useCallback(
+    async (comment: FactoryComment, targetLanguage: PortalLanguageCode): Promise<boolean> => {
+      setTranslatingCommentIds((prev) => ({ ...prev, [comment.id]: true }));
+      try {
+        const texts: string[] = [comment.text];
+        if (comment.response.trim()) texts.push(comment.response);
+        for (const reply of comment.replies ?? []) {
+          if (reply.text.trim()) texts.push(reply.text);
+        }
+        const results = await Promise.all(texts.map((text) => requestTranslation(text, targetLanguage)));
+        return results.some(Boolean);
+      } finally {
+        setTranslatingCommentIds((prev) => ({ ...prev, [comment.id]: false }));
+      }
+    },
+    [requestTranslation],
+  );
+
+  // Automatically fetch machine translations when viewing in a non-English portal language
+  useEffect(() => {
+    if (activeLanguage === 'en') return;
+    const targetComments = (project.factoryComments ?? []).filter((comment) => !showOriginalByComment[comment.id]);
+    if (targetComments.length === 0) return;
+    let cancelled = false;
+    void Promise.all(
+      targetComments.map(async (comment) => {
+        if (cancelled) return;
+        await translateCommentThread(comment, activeLanguage);
+      }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [activeLanguage, project.factoryComments, showOriginalByComment, translateCommentThread]);
 
   // Mentionable workspace members
   const [remoteMembers, setRemoteMembers] = useState<MentionCandidate[]>([]);
@@ -422,13 +542,18 @@ export function FactoryCommentsSection({
           <h3 id="samples-factory-title" className="text-body font-bold">
             {sectionTitle} ({comments.length})
           </h3>
-          {activeLanguage !== 'en' && (
+          {activeLanguage !== 'en' && !translationUnavailable && (
             <p className="text-meta text-muted" data-testid="factory-translation-active-notice">
               {translateFactoryUiLabel(
                 'translatedNotice',
-                'Showing translation (original English preserved)',
+                'Showing translation (original text preserved)',
                 activeLanguage,
               )}
+            </p>
+          )}
+          {translationUnavailable && (
+            <p role="status" className="text-meta text-muted" data-testid="factory-translation-unavailable-notice">
+              Machine translation is unavailable right now. Showing original comment text.
             </p>
           )}
           <p className="text-label text-muted">{sectionHelp}</p>
@@ -714,10 +839,23 @@ export function FactoryCommentsSection({
         <ul className="flex flex-col gap-4" data-testid="factory-comments-list">
           {ordered.map((comment) => {
             const pomInfo = comment.pomId ? pomById.get(comment.pomId) : undefined;
-            const showOriginal = Boolean(showOriginalByComment[comment.id]);
+            const showOriginal =
+              activeLanguage === 'en'
+                ? !translatedToEnglishByComment[comment.id]
+                : Boolean(showOriginalByComment[comment.id]);
             const effectiveLang: PortalLanguageCode = showOriginal ? 'en' : activeLanguage;
+            const targetLang: PortalLanguageCode = activeLanguage;
+            const isTranslating = Boolean(translatingCommentIds[comment.id]);
+            const commentTranslation = !showOriginal
+              ? translationsByKey[`${targetLang}:${comment.text.trim()}`]
+              : undefined;
             const displayedAbout = translateTopicLabel(comment.about, effectiveLang);
-            const displayedText = translateFactoryText(comment.text, effectiveLang);
+            const displayedText = commentTranslation?.translatedText ?? comment.text;
+            const displayedLegacyResponse =
+              !showOriginal && comment.response.trim()
+                ? (translationsByKey[`${targetLang}:${comment.response.trim()}`]?.translatedText ?? comment.response)
+                : comment.response;
+            const isHighlighted = highlightedCommentId === comment.id;
             const replies = comment.replies ?? [];
             const replyDraft = replyDrafts[comment.id] ?? '';
             const replyMentionActive = activeMentionQuery(replyDraft);
@@ -735,7 +873,7 @@ export function FactoryCommentsSection({
               <li
                 key={comment.id}
                 data-testid={`factory-comment-card-${comment.id}`}
-                className="flex flex-col gap-3 rounded-card bg-raised p-4"
+                className={`flex flex-col gap-3 rounded-card bg-raised p-4 ${isHighlighted ? 'ring-2 ring-accent' : ''}`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -773,18 +911,37 @@ export function FactoryCommentsSection({
                     )}
                   </div>
 
-                  {activeLanguage !== 'en' && (
-                    <Button
-                      size="small"
-                      variant="quiet"
-                      data-testid={`btn-toggle-original-${comment.id}`}
-                      onPress={() => setShowOriginalByComment((prev) => ({ ...prev, [comment.id]: !prev[comment.id] }))}
-                    >
-                      {showOriginal
-                        ? translateFactoryUiLabel('showTranslated', 'Show translation', activeLanguage)
-                        : translateFactoryUiLabel('showOriginal', 'Show original English', activeLanguage)}
-                    </Button>
-                  )}
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    isDisabled={isTranslating}
+                    data-testid={`btn-toggle-original-${comment.id}`}
+                    onPress={() => {
+                      if (activeLanguage === 'en') {
+                        if (translatedToEnglishByComment[comment.id]) {
+                          setTranslatedToEnglishByComment((prev) => ({ ...prev, [comment.id]: false }));
+                        } else {
+                          void translateCommentThread(comment, 'en').then((ok) => {
+                            if (ok) {
+                              setTranslatedToEnglishByComment((prev) => ({ ...prev, [comment.id]: true }));
+                            }
+                          });
+                        }
+                      } else {
+                        setShowOriginalByComment((prev) => ({ ...prev, [comment.id]: !prev[comment.id] }));
+                      }
+                    }}
+                  >
+                    {isTranslating
+                      ? 'Translating…'
+                      : activeLanguage === 'en'
+                        ? showOriginal
+                          ? 'Translate'
+                          : 'Show original'
+                        : showOriginal
+                          ? translateFactoryUiLabel('showTranslated', 'Show translation', activeLanguage)
+                          : translateFactoryUiLabel('showOriginal', 'Show original', activeLanguage)}
+                  </Button>
                 </div>
 
                 <p className="text-label text-muted">
@@ -792,6 +949,18 @@ export function FactoryCommentsSection({
                   {comment.factory ? `, ${comment.factory}` : ''} · read {comment.revisionLabel || 'unknown version'} ·
                   received {comment.receivedAt.slice(0, 10)}
                 </p>
+
+                {commentTranslation && (
+                  <p
+                    className="font-mono text-meta text-muted"
+                    data-testid={`factory-comment-translation-meta-${comment.id}`}
+                  >
+                    {commentTranslation.detectedSourceLanguage
+                      ? `Translated from ${getPortalLanguageLabel(commentTranslation.detectedSourceLanguage)}`
+                      : `Translated to ${getPortalLanguageLabel(commentTranslation.targetLanguage)}`}
+                    {commentTranslation.cached ? ' · Cached' : ''}
+                  </p>
+                )}
 
                 <p
                   className="whitespace-pre-wrap text-body text-text"
@@ -811,7 +980,7 @@ export function FactoryCommentsSection({
                       {comment.respondedAt ? ` · ${comment.respondedAt.slice(0, 10)}` : ''}
                     </p>
                     <p className="whitespace-pre-wrap text-label text-text">
-                      {renderTextWithMentions(translateFactoryText(comment.response, effectiveLang))}
+                      {renderTextWithMentions(displayedLegacyResponse)}
                     </p>
                   </div>
                 )}
@@ -822,25 +991,30 @@ export function FactoryCommentsSection({
                     className="flex flex-col gap-2 border-l-2 border-line pl-3.5"
                     data-testid={`factory-comment-replies-${comment.id}`}
                   >
-                    {replies.map((reply) => (
-                      <li
-                        key={reply.id}
-                        data-testid={`factory-comment-reply-${reply.id}`}
-                        className="flex flex-col gap-1 rounded-card bg-wash px-3.5 py-2.5"
-                      >
-                        <div className="flex flex-wrap items-center gap-2 text-meta text-muted">
-                          <strong className="text-text">{reply.authorName}</strong>
-                          <span className="rounded-chip bg-surface px-1.5 py-0.5 text-micro font-semibold text-muted">
-                            {ROLE_BADGE_LABELS[reply.authorRole]}
-                          </span>
-                          {reply.organizationName && <span>{reply.organizationName}</span>}
-                          <span>· {reply.createdAt.slice(0, 10)}</span>
-                        </div>
-                        <p className="whitespace-pre-wrap text-label text-text">
-                          {renderTextWithMentions(translateFactoryText(reply.text, effectiveLang))}
-                        </p>
-                      </li>
-                    ))}
+                    {replies.map((reply) => {
+                      const displayedReplyText = !showOriginal
+                        ? (translationsByKey[`${targetLang}:${reply.text.trim()}`]?.translatedText ?? reply.text)
+                        : reply.text;
+                      return (
+                        <li
+                          key={reply.id}
+                          data-testid={`factory-comment-reply-${reply.id}`}
+                          className="flex flex-col gap-1 rounded-card bg-wash px-3.5 py-2.5"
+                        >
+                          <div className="flex flex-wrap items-center gap-2 text-meta text-muted">
+                            <strong className="text-text">{reply.authorName}</strong>
+                            <span className="rounded-chip bg-surface px-1.5 py-0.5 text-micro font-semibold text-muted">
+                              {ROLE_BADGE_LABELS[reply.authorRole]}
+                            </span>
+                            {reply.organizationName && <span>{reply.organizationName}</span>}
+                            <span>· {reply.createdAt.slice(0, 10)}</span>
+                          </div>
+                          <p className="whitespace-pre-wrap text-label text-text">
+                            {renderTextWithMentions(displayedReplyText)}
+                          </p>
+                        </li>
+                      );
+                    })}
                   </ol>
                 )}
 

@@ -282,6 +282,8 @@ const WorkflowNotificationEventTypeSchema = z.enum([
   'new_revision_submitted',
   'submission_withdrawn',
   'submission_superseded',
+  'factory_comment_added',
+  'factory_comment_mentioned',
 ]);
 export type WorkflowNotificationEventType = z.infer<typeof WorkflowNotificationEventTypeSchema>;
 

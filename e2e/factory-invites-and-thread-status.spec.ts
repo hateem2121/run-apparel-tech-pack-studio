@@ -247,6 +247,22 @@ test.describe('Factory invites, sharing panel, and thread status controls', () =
     await expect(statusSelectBtn).toContainText('Waiting for a reply');
 
     // Switch language via shared Select in comments panel and verify translation activates
+    await factoryPage.route('**/api/v1/translations/factory-comment', async (route) => {
+      const payload = route.request().postDataJSON() as { text?: string; targetLanguage?: string } | null;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          available: true,
+          reason: null,
+          translatedText: `Bản dịch: ${payload?.text ?? ''}`,
+          targetLanguage: payload?.targetLanguage ?? 'vi',
+          detectedSourceLanguage: 'en',
+          cached: false,
+          provider: 'e2e-mock',
+        }),
+      });
+    });
     await commentsLangBtn.click();
     await factoryPage.getByRole('option', { name: /Tiếng Việt/i }).click();
     await expect(commentsPanel.getByTestId('factory-translation-active-notice')).toBeVisible();

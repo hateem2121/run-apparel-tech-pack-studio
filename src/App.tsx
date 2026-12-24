@@ -201,12 +201,35 @@ const viewLabels: Record<TopNavView, string> = {
   account: 'your account',
 };
 
-function navigationHref(view: TopNavView, projectId?: string | null, submissionId?: string | null): string {
+function navigationHref(
+  view: TopNavView,
+  projectId?: string | null,
+  submissionId?: string | null,
+  place?: string | null,
+  commentId?: string | null,
+): string {
   if (view === 'workspace') return '/';
   const params = new URLSearchParams({ view: viewRoutes[view] });
   if (view === 'active_spec' && projectId) params.set('project', projectId);
   if ((view === 'active_spec' || view === 'review_queue') && submissionId) params.set('submission', submissionId);
+  if (view === 'active_spec' && place) params.set('place', place);
+  if (view === 'active_spec' && commentId) params.set('comment', commentId);
   return `/?${params.toString()}`;
+}
+
+function isFactoryCommentNotification(ntf: Pick<WorkflowNotificationRecord, 'eventType'>): boolean {
+  return ntf.eventType === 'factory_comment_mentioned' || ntf.eventType === 'factory_comment_added';
+}
+
+function extractFactoryCommentIdFromNotification(ntf: WorkflowNotificationRecord): string | null {
+  try {
+    const parsed = new URL(ntf.actionUrl, 'http://localhost');
+    const comment = parsed.searchParams.get('comment');
+    if (comment) return comment;
+  } catch {
+    // Ignore malformed URL and fall back to submissionId
+  }
+  return ntf.submissionId || null;
 }
 
 function resolveInitialNavFromUrl() {
@@ -222,6 +245,8 @@ function resolveInitialNavFromUrl() {
     nav,
     projectId: submissionPath?.[1] ?? params.get('project'),
     submissionId: reviewPath?.[1] ?? submissionPath?.[2] ?? params.get('submission'),
+    place: params.get('place'),
+    commentId: params.get('comment'),
   };
 }
 
@@ -244,28 +269,44 @@ export default function App() {
   const [activeNav, setNavigationState] = useState<TopNavView>(initialRoute.nav);
   const [routeProjectId, setRouteProjectId] = useState(initialRoute.projectId);
   const [routeSubmissionId, setRouteSubmissionId] = useState(initialRoute.submissionId);
+  const [routePlace, setRoutePlace] = useState<string | null>(initialRoute.place);
+  const [routeCommentId, setRouteCommentId] = useState<string | null>(initialRoute.commentId);
   const [reviewOpenRequest, setReviewOpenRequest] = useState(0);
+  const [commentFocusRequest, setCommentFocusRequest] = useState(initialRoute.commentId ? 1 : 0);
   const activeNavRef = useRef<TopNavView>(initialRoute.nav);
   const routeProjectIdRef = useRef<string | null>(initialRoute.projectId);
   const lastCommittedHrefRef = useRef<string>(window.location.href);
   activeNavRef.current = activeNav;
   routeProjectIdRef.current = routeProjectId;
 
-  const setActiveNav = useCallback((view: TopNavView, projectId?: string, submissionId?: string) => {
-    const id = view === 'active_spec' ? (projectId ?? projectDraftRef.current?.id ?? null) : null;
-    const href = navigationHref(view, id, submissionId);
-    const url = new URL(href, window.location.href);
-    if (url.href !== window.location.href) {
-      window.history.pushState({}, '', url);
-      window.scrollTo(0, 0);
-      setStatusBanner(null);
-    }
-    lastCommittedHrefRef.current = url.href;
-    setNavigationState(view);
-    setRouteProjectId(id);
-    setRouteSubmissionId(submissionId ?? null);
-    if (submissionId) setReviewOpenRequest((request) => request + 1);
-  }, []);
+  const setActiveNav = useCallback(
+    (
+      view: TopNavView,
+      projectId?: string,
+      submissionId?: string,
+      options?: { place?: string | null; commentId?: string | null },
+    ) => {
+      const id = view === 'active_spec' ? (projectId ?? projectDraftRef.current?.id ?? null) : null;
+      const nextPlace = view === 'active_spec' ? (options?.place ?? null) : null;
+      const nextCommentId = view === 'active_spec' ? (options?.commentId ?? null) : null;
+      const href = navigationHref(view, id, submissionId, nextPlace, nextCommentId);
+      const url = new URL(href, window.location.href);
+      if (url.href !== window.location.href) {
+        window.history.pushState({}, '', url);
+        window.scrollTo(0, 0);
+        setStatusBanner(null);
+      }
+      lastCommittedHrefRef.current = url.href;
+      setNavigationState(view);
+      setRouteProjectId(id);
+      setRouteSubmissionId(submissionId ?? null);
+      setRoutePlace(nextPlace);
+      setRouteCommentId(nextCommentId);
+      if (submissionId) setReviewOpenRequest((request) => request + 1);
+      if (nextPlace || nextCommentId) setCommentFocusRequest((request) => request + 1);
+    },
+    [],
+  );
 
   useEffect(() => {
     const applyRoute = (next: ReturnType<typeof resolveInitialNavFromUrl>, targetHref: string) => {
@@ -279,7 +320,10 @@ export default function App() {
       setNavigationState(next.nav);
       setRouteProjectId(next.projectId);
       setRouteSubmissionId(next.submissionId);
+      setRoutePlace(next.place);
+      setRouteCommentId(next.commentId);
       if (next.submissionId) setReviewOpenRequest((request) => request + 1);
+      if (next.place || next.commentId) setCommentFocusRequest((request) => request + 1);
     };
 
     const update = () => {
@@ -1848,6 +1892,9 @@ export default function App() {
                       : null
                   }
                   reviewOpenRequest={reviewOpenRequest}
+                  initialPlace={routePlace === 'samples' ? 'samples' : undefined}
+                  focusCommentId={routeCommentId}
+                  commentFocusRequest={commentFocusRequest}
                   initialImportFile={
                     pendingOnboardingImport?.projectId === activeProject.id ? pendingOnboardingImport : null
                   }
@@ -2101,15 +2148,28 @@ export default function App() {
               staffView={activeActor?.role === 'staff' || activeActor?.role === 'admin'}
               onMarkRead={markAlertsRead}
               onMarkAllRead={markAlertsRead}
-              alertHref={(ntf) =>
-                activeActor?.role === 'staff' || activeActor?.role === 'admin'
+              alertHref={(ntf) => {
+                if (isFactoryCommentNotification(ntf)) {
+                  return navigationHref(
+                    'active_spec',
+                    ntf.projectId,
+                    null,
+                    'samples',
+                    extractFactoryCommentIdFromNotification(ntf),
+                  );
+                }
+                return activeActor?.role === 'staff' || activeActor?.role === 'admin'
                   ? navigationHref('review_queue', null, ntf.submissionId)
-                  : navigationHref('active_spec', ntf.projectId, ntf.submissionId)
-              }
+                  : navigationHref('active_spec', ntf.projectId, ntf.submissionId);
+              }}
               onNavigateToNotification={(ntf) => {
                 const isStaff = activeActor?.role === 'staff' || activeActor?.role === 'admin';
+                const isFactoryCommentAlert = isFactoryCommentNotification(ntf);
                 const openAlertTarget = () => {
-                  if (isStaff) {
+                  if (isFactoryCommentAlert) {
+                    const commentId = extractFactoryCommentIdFromNotification(ntf);
+                    setActiveNav('active_spec', ntf.projectId, undefined, { place: 'samples', commentId });
+                  } else if (isStaff) {
                     setActiveNav('review_queue', undefined, ntf.submissionId);
                   } else {
                     setActiveNav('active_spec', ntf.projectId, ntf.submissionId);
@@ -2130,6 +2190,7 @@ export default function App() {
                     currentProjectId: projectDraftRef.current?.id ?? routeProjectId,
                     isStaff,
                     notificationProjectId: ntf.projectId,
+                    isFactoryCommentAlert,
                   })
                 ) {
                   navigateWithUnsavedGuard(openAlertTarget);
