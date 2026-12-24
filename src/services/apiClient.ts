@@ -1,5 +1,5 @@
 import type { CareSymbolDomain, CareSymbolSource, WorkspaceCareSymbolPack } from '../domain/careSymbols';
-import type { CostingSheetLike, StoredCosting } from '../domain/costingSchemas';
+import type { CostingSheetLike, PurchaseOrderDraft, StoredCosting } from '../domain/costingSchemas';
 import type { FactoryComment, FactoryCommentMention } from '../domain/factoryCommentSchemas';
 import type { FactoryEngineeringOverlay, StoredFactoryOverlayRecord } from '../domain/factoryOverlaySchemas';
 import type {
@@ -1844,6 +1844,52 @@ export const techPackApiClient = {
   downloadProjectExcel(projectId: string, source?: { sourceType?: PdfExportSourceType; sourceReferenceId?: string }) {
     const qs = buildExportSourceQuery(source);
     return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/xlsx${qs}`, 'TechPack.xlsx');
+  },
+
+  downloadCostSheetPdf(projectId: string) {
+    return apiBinaryDownload(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing/export/cost-sheet.pdf`,
+      'Cost_Sheet.pdf',
+      { method: 'POST', body: {} },
+    );
+  },
+
+  downloadCostSheetExcel(projectId: string) {
+    return apiBinaryDownload(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing/export/cost-sheet.xlsx`,
+      'Cost_Sheet.xlsx',
+      { method: 'POST', body: {} },
+    );
+  },
+
+  downloadRfqPacketPdf(
+    projectId: string,
+    options?: { quoteDeadline?: string; targetIncoterm?: string; notes?: string },
+  ) {
+    return apiBinaryDownload(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing/export/rfq-packet.pdf`,
+      'RFQ_Packet.pdf',
+      { method: 'POST', body: options ?? {} },
+    );
+  },
+
+  downloadRfqPacketExcel(
+    projectId: string,
+    options?: { quoteDeadline?: string; targetIncoterm?: string; notes?: string },
+  ) {
+    return apiBinaryDownload(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing/export/rfq-packet.xlsx`,
+      'RFQ_Packet.xlsx',
+      { method: 'POST', body: options ?? {} },
+    );
+  },
+
+  downloadPurchaseOrderPdf(projectId: string, draft?: Partial<PurchaseOrderDraft>) {
+    return apiBinaryDownload(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/costing/export/purchase-order.pdf`,
+      'Purchase_Order.pdf',
+      { method: 'POST', body: { draft } },
+    );
   },
 
   downloadProjectBomCsv(projectId: string, source?: { sourceType?: PdfExportSourceType; sourceReferenceId?: string }) {

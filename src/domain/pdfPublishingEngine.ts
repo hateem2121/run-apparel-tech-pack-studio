@@ -42,6 +42,15 @@ import {
   TARGET_MARKET_LABELS,
   TEST_SCOPE_LABELS,
 } from './complianceSchemas';
+import { computeCosting, roundMoney } from './costingEngine';
+import {
+  type CostingAudience,
+  type CostingSheet,
+  type CostingSheetLike,
+  type PurchaseOrderDraft,
+  PurchaseOrderDraftSchema,
+  toBrandCostingSheet,
+} from './costingSchemas';
 import { mergeFactoryOverlayIntoProject } from './factoryOverlayEngine';
 import type { FactoryEngineeringOverlay } from './factoryOverlaySchemas';
 import { buildLabelSheets, careToFtcWords } from './labelSheetEngine';
@@ -6335,4 +6344,882 @@ export async function verifyGeneratedPdfBuffer(pdfBytes: Uint8Array): Promise<Pd
     unexpectedBlankPagesCount,
     errors,
   };
+}
+
+// ============================================================================
+// COMMERCIAL DOCUMENTS PDF RENDERERS (COST SHEET, RFQ PACKET, PURCHASE ORDER)
+// ============================================================================
+
+const COMMERCIAL_PAGE_W = 595.28; // A4 portrait width (pt)
+const COMMERCIAL_PAGE_H = 841.89; // A4 portrait height (pt)
+const COMMERCIAL_MARGIN = 40;
+const COMMERCIAL_CONTENT_W = COMMERCIAL_PAGE_W - COMMERCIAL_MARGIN * 2;
+
+const COMM_INK = rgb(0.11, 0.12, 0.1);
+const COMM_MUTED = rgb(0.38, 0.39, 0.36);
+const COMM_LINE = rgb(0.82, 0.82, 0.79);
+const COMM_SURFACE = rgb(0.95, 0.94, 0.92);
+const COMM_DARK_BG = rgb(0.11, 0.12, 0.1);
+const COMM_ACCENT = rgb(0.8, 0.95, 0.19);
+const COMM_WHITE = rgb(1, 1, 1);
+
+interface CommercialPdfContext {
+  pdfDoc: PDFDocument;
+  pages: PDFPage[];
+  page: PDFPage;
+  y: number;
+  sans: PDFFont;
+  sansBold: PDFFont;
+  mono: PDFFont;
+  monoBold: PDFFont;
+  docTitle: string;
+  docSubtitle: string;
+}
+
+function formatCommercialMoney(value: number | null | undefined, currency: string): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  return `${roundMoney(value).toFixed(2)} ${currency}`;
+}
+
+function truncateToWidth(text: string, font: PDFFont, size: number, maxWidth: number): string {
+  const clean = preparePdfText(text);
+  if (!clean) return '';
+  if (measurePdfText(font, clean, size) <= maxWidth) return clean;
+  let end = clean.length;
+  while (end > 1 && measurePdfText(font, `${clean.slice(0, end)}...`, size) > maxWidth) {
+    end -= 1;
+  }
+  return `${clean.slice(0, Math.max(1, end))}...`;
+}
+
+async function createCommercialPdfContext(
+  docTitle: string,
+  docSubtitle: string,
+  sourcePayload: unknown,
+): Promise<CommercialPdfContext> {
+  const pdfDoc = await PDFDocument.create();
+  pdfDoc.setTitle(preparePdfText(docTitle));
+  pdfDoc.setAuthor('RUN APPAREL Tech Pack Studio');
+  pdfDoc.setProducer('RUN APPAREL Tech Pack Studio Commercial Publisher');
+  pdfDoc.setCreationDate(new Date());
+
+  const sans = await embedPdfBodyFont(pdfDoc, 'Archivo-Regular');
+  const sansBold = await embedPdfBodyFont(pdfDoc, 'Archivo-Bold');
+  const mono = await embedPdfBodyFont(pdfDoc, 'IBMPlexMono-Regular');
+  const monoBold = await embedPdfBodyFont(pdfDoc, 'IBMPlexMono-Bold');
+  await installPdfLanguageFonts(pdfDoc, [sans, sansBold, mono, monoBold], sourcePayload, 'auto');
+
+  const firstPage = pdfDoc.addPage([COMMERCIAL_PAGE_W, COMMERCIAL_PAGE_H]);
+  const ctx: CommercialPdfContext = {
+    pdfDoc,
+    pages: [firstPage],
+    page: firstPage,
+    y: COMMERCIAL_PAGE_H - COMMERCIAL_MARGIN,
+    sans,
+    sansBold,
+    mono,
+    monoBold,
+    docTitle,
+    docSubtitle,
+  };
+  drawCommercialBanner(ctx);
+  return ctx;
+}
+
+function drawCommercialBanner(ctx: CommercialPdfContext): void {
+  const barH = 54;
+  const barY = COMMERCIAL_PAGE_H - COMMERCIAL_MARGIN - barH;
+  ctx.page.drawRectangle({
+    x: COMMERCIAL_MARGIN,
+    y: barY,
+    width: COMMERCIAL_CONTENT_W,
+    height: barH,
+    color: COMM_DARK_BG,
+  });
+  ctx.page.drawRectangle({
+    x: COMMERCIAL_MARGIN,
+    y: barY,
+    width: 4,
+    height: barH,
+    color: COMM_ACCENT,
+  });
+  drawPdfText(ctx.page, preparePdfText(ctx.docTitle), {
+    x: COMMERCIAL_MARGIN + 14,
+    y: barY + 30,
+    size: 14,
+    font: ctx.sansBold,
+    color: COMM_WHITE,
+  });
+  drawPdfText(ctx.page, preparePdfText(ctx.docSubtitle), {
+    x: COMMERCIAL_MARGIN + 14,
+    y: barY + 13,
+    size: 8.5,
+    font: ctx.mono,
+    color: COMM_ACCENT,
+  });
+  const dateLabel = `Issued ${new Date().toISOString().slice(0, 10)}`;
+  const dateW = measurePdfText(ctx.mono, dateLabel, 8);
+  drawPdfText(ctx.page, dateLabel, {
+    x: COMMERCIAL_PAGE_W - COMMERCIAL_MARGIN - 12 - dateW,
+    y: barY + 22,
+    size: 8,
+    font: ctx.mono,
+    color: COMM_WHITE,
+  });
+  ctx.y = barY - 16;
+}
+
+function ensureCommercialSpace(ctx: CommercialPdfContext, neededHeight: number): void {
+  const bottomLimit = COMMERCIAL_MARGIN + 28;
+  if (ctx.y - neededHeight < bottomLimit) {
+    const nextPage = ctx.pdfDoc.addPage([COMMERCIAL_PAGE_W, COMMERCIAL_PAGE_H]);
+    ctx.pages.push(nextPage);
+    ctx.page = nextPage;
+    ctx.y = COMMERCIAL_PAGE_H - COMMERCIAL_MARGIN - 12;
+  }
+}
+
+function drawCommercialSectionHeading(ctx: CommercialPdfContext, title: string): void {
+  ensureCommercialSpace(ctx, 28);
+  ctx.y -= 6;
+  ctx.page.drawRectangle({
+    x: COMMERCIAL_MARGIN,
+    y: ctx.y - 16,
+    width: COMMERCIAL_CONTENT_W,
+    height: 18,
+    color: COMM_SURFACE,
+  });
+  drawPdfText(ctx.page, preparePdfText(title.toUpperCase()), {
+    x: COMMERCIAL_MARGIN + 8,
+    y: ctx.y - 11,
+    size: 8.5,
+    font: ctx.sansBold,
+    color: COMM_INK,
+  });
+  ctx.y -= 24;
+}
+
+function drawCommercialKeyValueGrid(ctx: CommercialPdfContext, pairs: Array<[string, string]>, cols = 2): void {
+  const colW = COMMERCIAL_CONTENT_W / cols;
+  const rowH = 26;
+  for (let i = 0; i < pairs.length; i += cols) {
+    ensureCommercialSpace(ctx, rowH + 4);
+    for (let c = 0; c < cols; c++) {
+      const pair = pairs[i + c];
+      if (!pair) continue;
+      const x = COMMERCIAL_MARGIN + c * colW;
+      drawPdfText(ctx.page, preparePdfText(pair[0]), {
+        x,
+        y: ctx.y - 8,
+        size: 7.5,
+        font: ctx.sansBold,
+        color: COMM_MUTED,
+      });
+      drawPdfText(ctx.page, truncateToWidth(pair[1] || '—', ctx.mono, 9, colW - 12), {
+        x,
+        y: ctx.y - 20,
+        size: 9,
+        font: ctx.mono,
+        color: COMM_INK,
+      });
+    }
+    ctx.y -= rowH;
+  }
+  ctx.y -= 4;
+}
+
+interface CommercialTableCol {
+  header: string;
+  width: number;
+  align?: 'left' | 'right';
+  mono?: boolean;
+}
+
+function drawCommercialTable(
+  ctx: CommercialPdfContext,
+  columns: CommercialTableCol[],
+  rows: Array<{ cells: string[]; bold?: boolean; shaded?: boolean }>,
+): void {
+  const headerH = 20;
+  const rowH = 18;
+  ensureCommercialSpace(ctx, headerH + rowH);
+
+  const drawHeader = () => {
+    ctx.page.drawRectangle({
+      x: COMMERCIAL_MARGIN,
+      y: ctx.y - headerH,
+      width: COMMERCIAL_CONTENT_W,
+      height: headerH,
+      color: COMM_DARK_BG,
+    });
+    let x = COMMERCIAL_MARGIN;
+    for (const col of columns) {
+      const label = truncateToWidth(col.header, ctx.sansBold, 7.5, col.width - 8);
+      const drawX = col.align === 'right' ? x + col.width - 5 - measurePdfText(ctx.sansBold, label, 7.5) : x + 5;
+      drawPdfText(ctx.page, label, {
+        x: drawX,
+        y: ctx.y - 13,
+        size: 7.5,
+        font: ctx.sansBold,
+        color: COMM_WHITE,
+      });
+      x += col.width;
+    }
+    ctx.y -= headerH;
+  };
+
+  drawHeader();
+
+  for (const row of rows) {
+    if (ctx.y - rowH < COMMERCIAL_MARGIN + 28) {
+      ensureCommercialSpace(ctx, headerH + rowH);
+      drawHeader();
+    }
+    if (row.shaded) {
+      ctx.page.drawRectangle({
+        x: COMMERCIAL_MARGIN,
+        y: ctx.y - rowH,
+        width: COMMERCIAL_CONTENT_W,
+        height: rowH,
+        color: COMM_SURFACE,
+      });
+    }
+    let x = COMMERCIAL_MARGIN;
+    for (let i = 0; i < columns.length; i++) {
+      const col = columns[i];
+      const font = col.mono ? (row.bold ? ctx.monoBold : ctx.mono) : row.bold ? ctx.sansBold : ctx.sans;
+      const text = truncateToWidth(row.cells[i] ?? '', font, 8, col.width - 8);
+      const drawX = col.align === 'right' ? x + col.width - 5 - measurePdfText(font, text, 8) : x + 5;
+      drawPdfText(ctx.page, text, {
+        x: drawX,
+        y: ctx.y - 12.5,
+        size: 8,
+        font,
+        color: COMM_INK,
+      });
+      x += col.width;
+    }
+    ctx.page.drawLine({
+      start: { x: COMMERCIAL_MARGIN, y: ctx.y - rowH },
+      end: { x: COMMERCIAL_PAGE_W - COMMERCIAL_MARGIN, y: ctx.y - rowH },
+      thickness: 0.5,
+      color: COMM_LINE,
+    });
+    ctx.y -= rowH;
+  }
+  ctx.y -= 8;
+}
+
+function drawSizeRunMatrix(ctx: CommercialPdfContext, project: TechPackProject): void {
+  const activeSizes = project.sizeSystem.sizes.filter((s) => s.applicable !== false);
+  const poSummary = summarizeOrderQuantities(project);
+  const rawPo = project.orderQuantities?.byColorwaySize ?? {};
+
+  if (project.colorways.length === 0 || activeSizes.length === 0) {
+    ensureCommercialSpace(ctx, 20);
+    drawPdfText(ctx.page, 'No colourway-by-size order quantities entered yet.', {
+      x: COMMERCIAL_MARGIN,
+      y: ctx.y - 12,
+      size: 8.5,
+      font: ctx.sans,
+      color: COMM_MUTED,
+    });
+    ctx.y -= 20;
+    return;
+  }
+
+  const cwColW = COMMERCIAL_CONTENT_W * 0.3;
+  const totalColW = COMMERCIAL_CONTENT_W * 0.14;
+  const sizeColW = (COMMERCIAL_CONTENT_W - cwColW - totalColW) / activeSizes.length;
+
+  const cols: CommercialTableCol[] = [
+    { header: 'Colourway', width: cwColW, align: 'left' },
+    ...activeSizes.map((s) => ({
+      header: s.code,
+      width: sizeColW,
+      align: 'right' as const,
+      mono: true,
+    })),
+    { header: 'Total', width: totalColW, align: 'right', mono: true },
+  ];
+
+  const rows = [
+    ...project.colorways.map((cw) => ({
+      cells: [
+        `${cw.code} ${cw.name}`.trim(),
+        ...activeSizes.map((s) => String(rawPo[cw.id]?.[s.code] ?? 0)),
+        String(poSummary.byColorway[cw.id] ?? 0),
+      ],
+    })),
+    {
+      bold: true,
+      shaded: true,
+      cells: [
+        'SIZE TOTALS',
+        ...activeSizes.map((s) => String(poSummary.bySize[s.code] ?? 0)),
+        `${poSummary.grandTotal.toLocaleString()} pcs`,
+      ],
+    },
+  ];
+  drawCommercialTable(ctx, cols, rows);
+}
+
+async function finalizeCommercialPdf(ctx: CommercialPdfContext): Promise<Uint8Array> {
+  const totalPages = ctx.pages.length;
+  for (let i = 0; i < totalPages; i++) {
+    const p = ctx.pages[i];
+    const footerY = COMMERCIAL_MARGIN - 18;
+    p.drawLine({
+      start: { x: COMMERCIAL_MARGIN, y: footerY + 12 },
+      end: { x: COMMERCIAL_PAGE_W - COMMERCIAL_MARGIN, y: footerY + 12 },
+      thickness: 0.5,
+      color: COMM_LINE,
+    });
+    drawPdfText(p, 'RUN APPAREL Tech Pack Studio', {
+      x: COMMERCIAL_MARGIN,
+      y: footerY,
+      size: 7.5,
+      font: ctx.sans,
+      color: COMM_MUTED,
+    });
+    const pageLabel = `Page ${i + 1} of ${totalPages}`;
+    const labelW = measurePdfText(ctx.mono, pageLabel, 7.5);
+    drawPdfText(p, pageLabel, {
+      x: COMMERCIAL_PAGE_W - COMMERCIAL_MARGIN - labelW,
+      y: footerY,
+      size: 7.5,
+      font: ctx.mono,
+      color: COMM_MUTED,
+    });
+  }
+  return ctx.pdfDoc.save();
+}
+
+/**
+ * Generates a formatted Cost Sheet PDF with `pdf-lib`.
+ * Enforces `BrandCostingSheetSchema` stripping when `audience === 'brand'` so internal
+ * staff fields (`labourCmt`, `overheadPct`, `marginPct`, staff `notes`) are never rendered.
+ */
+export async function renderCostSheetPdf(params: {
+  project: TechPackProject;
+  sheet: CostingSheetLike;
+  audience: CostingAudience;
+}): Promise<Uint8Array> {
+  const isStaff = params.audience === 'staff';
+  const sheet: CostingSheetLike = isStaff ? params.sheet : toBrandCostingSheet(params.sheet);
+  const staffSheet = isStaff ? (sheet as CostingSheet) : null;
+  const result = computeCosting(sheet);
+  const { project } = params;
+
+  const ctx = await createCommercialPdfContext(
+    `${isStaff ? 'COST SHEET (INTERNAL)' : 'TARGET COST SHEET'} — ${project.style.styleName || project.style.styleCode}`,
+    `STYLE ${project.style.styleCode}  ·  ${project.style.seasonOrCollection || 'SEASON TBD'}  ·  ${sheet.costCurrency} / ${sheet.quoteCurrency}`,
+    { project, sheet },
+  );
+
+  drawCommercialSectionHeading(ctx, 'Style & Currency Overview');
+  drawCommercialKeyValueGrid(
+    ctx,
+    [
+      ['Style Code', project.style.styleCode],
+      ['Style Name', project.style.styleName],
+      ['Cost Currency', sheet.costCurrency],
+      ['Quote Currency', sheet.quoteCurrency],
+      [
+        'Exchange Rate',
+        sheet.exchangeRate
+          ? `${sheet.exchangeRate} ${sheet.costCurrency} / 1 ${sheet.quoteCurrency}${sheet.exchangeRateDate ? ` (${sheet.exchangeRateDate})` : ''}`
+          : 'Not set',
+      ],
+      ['Order Quantity', String(sheet.orderQuantity ?? summarizeOrderQuantities(project).grandTotal)],
+    ],
+    2,
+  );
+
+  drawCommercialSectionHeading(ctx, `Materials & Trims (${sheet.costCurrency})`);
+  drawCommercialTable(
+    ctx,
+    [
+      { header: 'Description', width: COMMERCIAL_CONTENT_W * 0.38, align: 'left' },
+      { header: 'Cons.', width: COMMERCIAL_CONTENT_W * 0.12, align: 'right', mono: true },
+      { header: 'Unit', width: COMMERCIAL_CONTENT_W * 0.1, align: 'left' },
+      { header: 'Waste %', width: COMMERCIAL_CONTENT_W * 0.12, align: 'right', mono: true },
+      { header: 'Unit Price', width: COMMERCIAL_CONTENT_W * 0.14, align: 'right', mono: true },
+      { header: 'Line Cost', width: COMMERCIAL_CONTENT_W * 0.14, align: 'right', mono: true },
+    ],
+    [
+      ...sheet.materialLines.map((line, idx) => ({
+        cells: [
+          line.description || 'Unnamed material',
+          line.consumption === null ? '—' : String(line.consumption),
+          line.unit || '—',
+          `${line.wastePct}%`,
+          line.unitPrice === null ? '—' : roundMoney(line.unitPrice).toFixed(2),
+          result.lines[idx]?.cost === null || result.lines[idx]?.cost === undefined
+            ? '—'
+            : roundMoney(result.lines[idx].cost).toFixed(2),
+        ],
+      })),
+      {
+        bold: true,
+        shaded: true,
+        cells: ['Materials Total', '', '', '', '', formatCommercialMoney(result.materials, sheet.costCurrency)],
+      },
+    ],
+  );
+
+  drawCommercialSectionHeading(ctx, 'Costing Rollup & Summary');
+  const summaryRows: Array<{ cells: string[]; bold?: boolean; shaded?: boolean }> = [
+    { cells: ['Materials total', formatCommercialMoney(result.materials, sheet.costCurrency)] },
+  ];
+  if (staffSheet) {
+    summaryRows.push({
+      cells: ['Cut, make and trim (labour)', formatCommercialMoney(staffSheet.labourCmt, sheet.costCurrency)],
+    });
+  }
+  summaryRows.push(
+    { cells: ['Washing and finishing', formatCommercialMoney(sheet.washingFinishing, sheet.costCurrency)] },
+    { cells: ['Print and embroidery', formatCommercialMoney(sheet.embellishment, sheet.costCurrency)] },
+    { cells: ['Packaging', formatCommercialMoney(sheet.packaging, sheet.costCurrency)] },
+    { cells: ['Testing', formatCommercialMoney(sheet.testing, sheet.costCurrency)] },
+    { cells: ['Other direct costs', formatCommercialMoney(sheet.otherDirect, sheet.costCurrency)] },
+    {
+      bold: true,
+      shaded: true,
+      cells: ['Direct Cost Total', formatCommercialMoney(result.direct, sheet.costCurrency)],
+    },
+  );
+  if (staffSheet) {
+    summaryRows.push(
+      { cells: [`Overhead (${staffSheet.overheadPct}%)`, formatCommercialMoney(result.overhead, sheet.costCurrency)] },
+      { bold: true, cells: ['Cost per Garment', formatCommercialMoney(result.cost, sheet.costCurrency)] },
+      {
+        bold: true,
+        cells: [
+          `Target Selling Price (Margin ${staffSheet.marginPct}%)`,
+          formatCommercialMoney(result.price, sheet.costCurrency),
+        ],
+      },
+    );
+    if (result.quotePrice !== null) {
+      summaryRows.push({
+        bold: true,
+        shaded: true,
+        cells: [
+          `Target Selling Price (${sheet.quoteCurrency})`,
+          formatCommercialMoney(result.quotePrice, sheet.quoteCurrency),
+        ],
+      });
+    }
+  } else {
+    summaryRows.push(
+      {
+        cells: [
+          `Base Unit FOB (${result.landedCurrency})`,
+          formatCommercialMoney(result.baseUnitFob, result.landedCurrency),
+        ],
+      },
+      {
+        cells: [
+          'Freight per unit',
+          formatCommercialMoney(sheet.landedCosts?.freightPerUnit ?? 0, result.landedCurrency),
+        ],
+      },
+      {
+        cells: [
+          `Import duty (${sheet.landedCosts?.dutyPct ?? 0}%)`,
+          formatCommercialMoney(result.baseDutyAmount, result.landedCurrency),
+        ],
+      },
+      {
+        cells: [
+          'Insurance per unit',
+          formatCommercialMoney(sheet.landedCosts?.insurancePerUnit ?? 0, result.landedCurrency),
+        ],
+      },
+      {
+        bold: true,
+        shaded: true,
+        cells: [
+          `Base Landed Cost (${result.landedCurrency})`,
+          formatCommercialMoney(result.baseLandedCost, result.landedCurrency),
+        ],
+      },
+    );
+  }
+  drawCommercialTable(
+    ctx,
+    [
+      { header: 'Component', width: COMMERCIAL_CONTENT_W * 0.65, align: 'left' },
+      { header: 'Amount', width: COMMERCIAL_CONTENT_W * 0.35, align: 'right', mono: true },
+    ],
+    summaryRows,
+  );
+
+  if (result.moqTiers.length > 0) {
+    drawCommercialSectionHeading(ctx, `MOQ Volume Tiers (${result.landedCurrency})`);
+    drawCommercialTable(
+      ctx,
+      [
+        { header: 'Tier', width: COMMERCIAL_CONTENT_W * 0.24, align: 'left' },
+        { header: 'Min Qty', width: COMMERCIAL_CONTENT_W * 0.14, align: 'right', mono: true },
+        { header: 'Unit FOB', width: COMMERCIAL_CONTENT_W * 0.16, align: 'right', mono: true },
+        { header: 'Landed', width: COMMERCIAL_CONTENT_W * 0.16, align: 'right', mono: true },
+        { header: 'Order FOB', width: COMMERCIAL_CONTENT_W * 0.15, align: 'right', mono: true },
+        { header: 'Order Landed', width: COMMERCIAL_CONTENT_W * 0.15, align: 'right', mono: true },
+      ],
+      result.moqTiers.map((tier) => ({
+        cells: [
+          tier.label || `${tier.minQuantity} pcs`,
+          String(tier.minQuantity),
+          roundMoney(tier.unitFob).toFixed(2),
+          roundMoney(tier.landedCost).toFixed(2),
+          roundMoney(tier.totalOrderFob).toFixed(2),
+          roundMoney(tier.totalOrderLanded).toFixed(2),
+        ],
+      })),
+    );
+  }
+
+  if (sheet.quotes.length > 0) {
+    drawCommercialSectionHeading(ctx, `Factory Quotes (${sheet.quoteCurrency})`);
+    drawCommercialTable(
+      ctx,
+      [
+        { header: 'Vendor', width: COMMERCIAL_CONTENT_W * 0.34, align: 'left' },
+        { header: 'Price', width: COMMERCIAL_CONTENT_W * 0.16, align: 'right', mono: true },
+        { header: 'Incoterm', width: COMMERCIAL_CONTENT_W * 0.16, align: 'left' },
+        { header: 'MOQ', width: COMMERCIAL_CONTENT_W * 0.14, align: 'right', mono: true },
+        { header: 'Lead Time', width: COMMERCIAL_CONTENT_W * 0.2, align: 'right', mono: true },
+      ],
+      sheet.quotes.map((q) => ({
+        cells: [
+          q.party || 'Unnamed vendor',
+          formatCommercialMoney(q.price, sheet.quoteCurrency),
+          q.incoterm === 'other' && q.customIncotermLabel ? q.customIncotermLabel : q.incoterm,
+          q.moq === null ? '—' : String(q.moq),
+          q.leadTimeDays === null ? '—' : `${q.leadTimeDays} days`,
+        ],
+      })),
+    );
+  }
+
+  if (staffSheet?.notes.trim()) {
+    drawCommercialSectionHeading(ctx, 'Internal Staff Notes');
+    ensureCommercialSpace(ctx, 24);
+    drawPdfText(ctx.page, truncateToWidth(staffSheet.notes, ctx.sans, 8.5, COMMERCIAL_CONTENT_W), {
+      x: COMMERCIAL_MARGIN,
+      y: ctx.y - 10,
+      size: 8.5,
+      font: ctx.sans,
+      color: COMM_INK,
+    });
+    ctx.y -= 20;
+  }
+
+  return finalizeCommercialPdf(ctx);
+}
+
+/**
+ * Generates a formatted Request for Quotation (RFQ) Packet PDF with `pdf-lib`.
+ * Always strips internal staff fields (`labourCmt`, `overheadPct`, `marginPct`, staff `notes`)
+ * before rendering so external suppliers never see internal factory costing.
+ */
+export async function renderRfqPacketPdf(params: {
+  project: TechPackProject;
+  sheet: CostingSheetLike;
+  quoteDeadline?: string;
+  targetIncoterm?: string;
+  notes?: string;
+}): Promise<Uint8Array> {
+  const brandSheet = toBrandCostingSheet(params.sheet);
+  const result = computeCosting(brandSheet);
+  const { project } = params;
+  const poSummary = summarizeOrderQuantities(project);
+
+  const ctx = await createCommercialPdfContext(
+    `REQUEST FOR QUOTATION (RFQ) — ${project.style.styleName || project.style.styleCode}`,
+    `STYLE ${project.style.styleCode}  ·  ${params.targetIncoterm || 'FOB'}  ·  QUOTE DEADLINE: ${params.quoteDeadline || 'TBD'}`,
+    { project, brandSheet, options: params },
+  );
+
+  drawCommercialSectionHeading(ctx, 'Style & RFQ Terms');
+  drawCommercialKeyValueGrid(
+    ctx,
+    [
+      ['Style Code', project.style.styleCode],
+      ['Style Name', project.style.styleName],
+      ['Season', project.style.seasonOrCollection || '—'],
+      ['Revision', `${project.revisionLabel} (Rev #${project.revisionNumber})`],
+      ['Target Incoterm', params.targetIncoterm || 'FOB'],
+      ['Quote Deadline', params.quoteDeadline || 'TBD'],
+      ['Quote Currency', brandSheet.quoteCurrency],
+      ['Planned Size-Run Total', `${poSummary.grandTotal.toLocaleString()} pcs`],
+    ],
+    2,
+  );
+
+  drawCommercialSectionHeading(ctx, 'Order Quantities by Colourway & Size');
+  drawSizeRunMatrix(ctx, project);
+
+  if (project.orderQuantities?.notes?.trim() || params.notes?.trim()) {
+    drawCommercialSectionHeading(ctx, 'Delivery & RFQ Notes');
+    const combinedNotes = [project.orderQuantities?.notes?.trim(), params.notes?.trim()].filter(Boolean).join(' · ');
+    ensureCommercialSpace(ctx, 22);
+    drawPdfText(ctx.page, truncateToWidth(combinedNotes, ctx.sans, 8.5, COMMERCIAL_CONTENT_W), {
+      x: COMMERCIAL_MARGIN,
+      y: ctx.y - 10,
+      size: 8.5,
+      font: ctx.sans,
+      color: COMM_INK,
+    });
+    ctx.y -= 20;
+  }
+
+  drawCommercialSectionHeading(ctx, 'Bill of Materials (BOM) — Consumption & Waste');
+  const bomRows =
+    brandSheet.materialLines.length > 0
+      ? brandSheet.materialLines.map((line) => ({
+          cells: [
+            line.description || 'Unnamed material',
+            line.consumption === null ? '—' : String(line.consumption),
+            line.unit || '—',
+            `${line.wastePct}%`,
+            line.consumption === null ? '—' : roundMoney(line.consumption * (1 + line.wastePct / 100)).toFixed(2),
+          ],
+        }))
+      : project.bomEntries.map((bom) => {
+          const cons = bom.consumptionPerUnit.value ?? bom.quantityPerUnit?.value ?? null;
+          const waste = bom.wasteAllowancePct?.value ?? 0;
+          return {
+            cells: [
+              `${bom.partCode} ${bom.componentName}`.trim(),
+              cons === null ? '—' : String(cons),
+              bom.consumptionUnit || '—',
+              `${waste}%`,
+              cons === null ? '—' : roundMoney(cons * (1 + waste / 100)).toFixed(2),
+            ],
+          };
+        });
+
+  drawCommercialTable(
+    ctx,
+    [
+      { header: 'Material / Component', width: COMMERCIAL_CONTENT_W * 0.44, align: 'left' },
+      { header: 'Consumption', width: COMMERCIAL_CONTENT_W * 0.14, align: 'right', mono: true },
+      { header: 'Unit', width: COMMERCIAL_CONTENT_W * 0.12, align: 'left' },
+      { header: 'Waste %', width: COMMERCIAL_CONTENT_W * 0.12, align: 'right', mono: true },
+      { header: 'Eff. Cons.', width: COMMERCIAL_CONTENT_W * 0.18, align: 'right', mono: true },
+    ],
+    bomRows.length > 0 ? bomRows : [{ cells: ['No BOM lines entered yet.', '—', '—', '—', '—'] }],
+  );
+
+  if (result.moqTiers.length > 0) {
+    drawCommercialSectionHeading(ctx, 'Requested MOQ Volume Tiers');
+    drawCommercialTable(
+      ctx,
+      [
+        { header: 'Tier', width: COMMERCIAL_CONTENT_W * 0.34, align: 'left' },
+        { header: 'Min Quantity', width: COMMERCIAL_CONTENT_W * 0.22, align: 'right', mono: true },
+        {
+          header: `Target FOB (${result.landedCurrency})`,
+          width: COMMERCIAL_CONTENT_W * 0.22,
+          align: 'right',
+          mono: true,
+        },
+        { header: 'Vendor Quote', width: COMMERCIAL_CONTENT_W * 0.22, align: 'right', mono: true },
+      ],
+      result.moqTiers.map((tier) => ({
+        cells: [
+          tier.label || `${tier.minQuantity} pcs`,
+          `${tier.minQuantity.toLocaleString()} pcs`,
+          roundMoney(tier.unitFob).toFixed(2),
+          '____________',
+        ],
+      })),
+    );
+  }
+
+  // Blank Supplier Quote Response Block
+  drawCommercialSectionHeading(ctx, 'Supplier Quote Response (Complete & Return)');
+  drawCommercialTable(
+    ctx,
+    [
+      { header: 'Field', width: COMMERCIAL_CONTENT_W * 0.36, align: 'left' },
+      { header: 'Vendor Response', width: COMMERCIAL_CONTENT_W * 0.64, align: 'left' },
+    ],
+    [
+      { cells: ['Supplier / Factory Name', ''] },
+      { cells: [`Quoted Unit Price (${brandSheet.quoteCurrency})`, ''] },
+      { cells: ['Quoted Incoterm (FOB / CIF / DDP / EXW)', ''] },
+      { cells: ['Minimum Order Quantity (MOQ)', ''] },
+      { cells: ['Production Lead Time (days)', ''] },
+      { cells: ['Quote Valid Until (YYYY-MM-DD)', ''] },
+      { cells: ['Payment Terms', ''] },
+      { cells: ['Authorized Name, Date & Signature', ''] },
+    ],
+  );
+
+  return finalizeCommercialPdf(ctx);
+}
+
+/**
+ * Generates a formal Commercial Purchase Order PDF with `pdf-lib`.
+ * Includes buyer & vendor blocks, PO metadata, colourway-by-size quantity breakdown,
+ * unit price, extended total in `quoteCurrency`, and approval signature lines.
+ */
+export async function renderPurchaseOrderPdf(params: {
+  project: TechPackProject;
+  sheet: CostingSheetLike;
+  draft?: Partial<PurchaseOrderDraft>;
+  buyerName?: string;
+}): Promise<Uint8Array> {
+  const { project, sheet } = params;
+  const draft = PurchaseOrderDraftSchema.parse({
+    ...(sheet.purchaseOrderDraft ?? {}),
+    ...(params.draft ?? {}),
+  });
+  const poSummary = summarizeOrderQuantities(project);
+  const currency = sheet.quoteCurrency || 'USD';
+  const unitPrice = draft.unitPrice ?? null;
+  const extendedTotal = unitPrice !== null ? roundMoney(poSummary.grandTotal * unitPrice) : null;
+  const poNumber = draft.poNumber.trim() || `PO-${project.style.styleCode || 'DRAFT'}`;
+
+  const ctx = await createCommercialPdfContext(
+    `PURCHASE ORDER — ${poNumber}`,
+    `STYLE ${project.style.styleCode}  ·  ${project.style.styleName}  ·  ${currency}`,
+    { project, draft, buyerName: params.buyerName },
+  );
+
+  // Buyer & Vendor Blocks
+  drawCommercialSectionHeading(ctx, 'Buyer & Vendor Information');
+  drawCommercialKeyValueGrid(
+    ctx,
+    [
+      ['Buyer', params.buyerName || 'RUN APPAREL Studio Client'],
+      ['Vendor / Factory', draft.vendorName || 'TBD'],
+      ['Style Reference', `${project.style.styleCode} — ${project.style.styleName}`],
+      ['Vendor Address', draft.vendorAddress || '—'],
+    ],
+    2,
+  );
+
+  // PO Commercial Terms
+  drawCommercialSectionHeading(ctx, 'Purchase Order Metadata & Terms');
+  drawCommercialKeyValueGrid(
+    ctx,
+    [
+      ['PO Number', poNumber],
+      ['Incoterm', draft.incoterm || 'FOB'],
+      ['Payment Terms', draft.paymentTerms || 'TBD'],
+      ['Ex-Factory Date', draft.exFactoryDate || 'TBD'],
+      ['Destination Port', draft.destinationPort || '—'],
+      ['Currency', currency],
+    ],
+    2,
+  );
+
+  // Colourway x Size Quantity Breakdown
+  drawCommercialSectionHeading(ctx, 'Order Quantity Breakdown (Colourway × Size)');
+  drawSizeRunMatrix(ctx, project);
+
+  // Commercial Line Total Summary
+  drawCommercialSectionHeading(ctx, `Commercial Totals (${currency})`);
+  drawCommercialTable(
+    ctx,
+    [
+      { header: 'Style / Description', width: COMMERCIAL_CONTENT_W * 0.44, align: 'left' },
+      { header: 'Total Qty', width: COMMERCIAL_CONTENT_W * 0.16, align: 'right', mono: true },
+      { header: 'Unit Price', width: COMMERCIAL_CONTENT_W * 0.2, align: 'right', mono: true },
+      { header: 'Extended Total', width: COMMERCIAL_CONTENT_W * 0.2, align: 'right', mono: true },
+    ],
+    [
+      {
+        cells: [
+          `${project.style.styleCode} ${project.style.styleName}`.trim(),
+          `${poSummary.grandTotal.toLocaleString()} pcs`,
+          formatCommercialMoney(unitPrice, currency),
+          formatCommercialMoney(extendedTotal, currency),
+        ],
+      },
+      {
+        bold: true,
+        shaded: true,
+        cells: [
+          'GRAND TOTAL',
+          `${poSummary.grandTotal.toLocaleString()} pcs`,
+          formatCommercialMoney(unitPrice, currency),
+          formatCommercialMoney(extendedTotal, currency),
+        ],
+      },
+    ],
+  );
+
+  if (project.orderQuantities?.notes?.trim()) {
+    drawCommercialSectionHeading(ctx, 'Delivery & Packaging Notes');
+    ensureCommercialSpace(ctx, 22);
+    drawPdfText(ctx.page, truncateToWidth(project.orderQuantities.notes, ctx.sans, 8.5, COMMERCIAL_CONTENT_W), {
+      x: COMMERCIAL_MARGIN,
+      y: ctx.y - 10,
+      size: 8.5,
+      font: ctx.sans,
+      color: COMM_INK,
+    });
+    ctx.y -= 20;
+  }
+
+  // Approval Signature Lines
+  drawCommercialSectionHeading(ctx, 'Approval & Acceptance');
+  ensureCommercialSpace(ctx, 64);
+  const sigW = (COMMERCIAL_CONTENT_W - 24) / 2;
+  const sigTopY = ctx.y - 8;
+  const sigLineY = sigTopY - 34;
+
+  // Left: Buyer Approval
+  drawPdfText(ctx.page, 'Buyer Authorized Approval', {
+    x: COMMERCIAL_MARGIN,
+    y: sigTopY,
+    size: 8,
+    font: ctx.sansBold,
+    color: COMM_INK,
+  });
+  ctx.page.drawLine({
+    start: { x: COMMERCIAL_MARGIN, y: sigLineY },
+    end: { x: COMMERCIAL_MARGIN + sigW, y: sigLineY },
+    thickness: 0.75,
+    color: COMM_INK,
+  });
+  drawPdfText(ctx.page, 'Name / Signature / Date', {
+    x: COMMERCIAL_MARGIN,
+    y: sigLineY - 11,
+    size: 7.5,
+    font: ctx.sans,
+    color: COMM_MUTED,
+  });
+
+  // Right: Vendor Acceptance
+  const rightX = COMMERCIAL_MARGIN + sigW + 24;
+  drawPdfText(ctx.page, 'Vendor Order Acceptance', {
+    x: rightX,
+    y: sigTopY,
+    size: 8,
+    font: ctx.sansBold,
+    color: COMM_INK,
+  });
+  ctx.page.drawLine({
+    start: { x: rightX, y: sigLineY },
+    end: { x: rightX + sigW, y: sigLineY },
+    thickness: 0.75,
+    color: COMM_INK,
+  });
+  drawPdfText(ctx.page, 'Name / Stamp / Signature / Date', {
+    x: rightX,
+    y: sigLineY - 11,
+    size: 7.5,
+    font: ctx.sans,
+    color: COMM_MUTED,
+  });
+
+  ctx.y = sigLineY - 24;
+  return finalizeCommercialPdf(ctx);
 }

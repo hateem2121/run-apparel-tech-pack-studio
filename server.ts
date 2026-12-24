@@ -9,8 +9,14 @@ import path from 'node:path';
 import compression from 'compression';
 import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
-import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
+import { BrandCostingSheetSchema, CostingSheetSchema, PurchaseOrderDraftSchema } from './src/domain/costingSchemas';
+import {
+  buildBomCsv,
+  buildCostSheetExcelWorkbook,
+  buildPomCsv,
+  buildRfqPacketExcelWorkbook,
+  buildTechPackExcelWorkbook,
+} from './src/domain/excelExportEngine';
 import { FactoryEngineeringOverlaySchema } from './src/domain/factoryOverlaySchemas';
 import {
   decodeSpreadsheetText,
@@ -28,6 +34,7 @@ import {
   ImportTargetDomainSchema,
   MAX_IMPORT_FILE_BYTES,
 } from './src/domain/importSchemas';
+import { renderCostSheetPdf, renderPurchaseOrderPdf, renderRfqPacketPdf } from './src/domain/pdfPublishingEngine';
 import {
   BUILT_IN_PDF_PRESETS,
   PdfDocumentConfigurationSchema,
@@ -2644,6 +2651,147 @@ export function createTechPackExpressApp(options?: {
         ? CostingSheetSchema.parse(req.body?.sheet ?? {})
         : BrandCostingSheetSchema.parse(req.body?.sheet ?? {});
       res.json({ costing: await activeStore.saveProjectCosting(actor, req.params.id, sheet, expected) });
+    }),
+  );
+
+  // Commercial document exports from costing workspace (Cost Sheet, RFQ Packet, Purchase Order)
+  const commercialExportRateLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 20,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: {
+      error: 'Commercial export rate limit exceeded (20 exports/min). Please wait a moment and try again.',
+      code: 'RATE_LIMITED',
+    },
+  });
+
+  app.post(
+    '/api/v1/projects/:id/costing/export/cost-sheet.pdf',
+    commercialExportRateLimiter,
+    authedRoute(async (req, res, actor) => {
+      const [project, costing] = await Promise.all([
+        activeStore.getProjectById(actor, req.params.id),
+        activeStore.getProjectCosting(actor, req.params.id),
+      ]);
+      const isStaff = actor.role === 'staff' || actor.role === 'admin';
+      const audience = costing.audience ?? (isStaff ? 'staff' : 'brand');
+      const pdfBytes = await renderCostSheetPdf({ project, sheet: costing.sheet, audience });
+      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'Style';
+      const datePart = new Date().toISOString().slice(0, 10);
+      const fileName = `${safeStyle}_CostSheet_${datePart}.pdf`;
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(Buffer.from(pdfBytes));
+    }),
+  );
+
+  app.post(
+    '/api/v1/projects/:id/costing/export/cost-sheet.xlsx',
+    commercialExportRateLimiter,
+    authedRoute(async (req, res, actor) => {
+      const [project, costing] = await Promise.all([
+        activeStore.getProjectById(actor, req.params.id),
+        activeStore.getProjectCosting(actor, req.params.id),
+      ]);
+      const isStaff = actor.role === 'staff' || actor.role === 'admin';
+      const audience = costing.audience ?? (isStaff ? 'staff' : 'brand');
+      const xlsxBytes = await buildCostSheetExcelWorkbook(project, costing.sheet, audience);
+      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'Style';
+      const datePart = new Date().toISOString().slice(0, 10);
+      const fileName = `${safeStyle}_CostSheet_${datePart}.xlsx`;
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(Buffer.from(xlsxBytes));
+    }),
+  );
+
+  app.post(
+    '/api/v1/projects/:id/costing/export/rfq-packet.pdf',
+    commercialExportRateLimiter,
+    authedRoute(async (req, res, actor) => {
+      const [project, costing] = await Promise.all([
+        activeStore.getProjectById(actor, req.params.id),
+        activeStore.getProjectCosting(actor, req.params.id),
+      ]);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const pdfBytes = await renderRfqPacketPdf({
+        project,
+        sheet: costing.sheet,
+        quoteDeadline: typeof body.quoteDeadline === 'string' ? body.quoteDeadline.slice(0, 40) : undefined,
+        targetIncoterm: typeof body.targetIncoterm === 'string' ? body.targetIncoterm.slice(0, 80) : undefined,
+        notes: typeof body.notes === 'string' ? body.notes.slice(0, 500) : undefined,
+      });
+      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'Style';
+      const datePart = new Date().toISOString().slice(0, 10);
+      const fileName = `${safeStyle}_RFQ_Packet_${datePart}.pdf`;
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(Buffer.from(pdfBytes));
+    }),
+  );
+
+  app.post(
+    '/api/v1/projects/:id/costing/export/rfq-packet.xlsx',
+    commercialExportRateLimiter,
+    authedRoute(async (req, res, actor) => {
+      const [project, costing] = await Promise.all([
+        activeStore.getProjectById(actor, req.params.id),
+        activeStore.getProjectCosting(actor, req.params.id),
+      ]);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const xlsxBytes = await buildRfqPacketExcelWorkbook(project, costing.sheet, {
+        quoteDeadline: typeof body.quoteDeadline === 'string' ? body.quoteDeadline.slice(0, 40) : undefined,
+        targetIncoterm: typeof body.targetIncoterm === 'string' ? body.targetIncoterm.slice(0, 80) : undefined,
+        notes: typeof body.notes === 'string' ? body.notes.slice(0, 500) : undefined,
+      });
+      const safeStyle = project.style.styleCode.replace(/[^A-Za-z0-9_-]/g, '_') || 'Style';
+      const datePart = new Date().toISOString().slice(0, 10);
+      const fileName = `${safeStyle}_RFQ_Packet_${datePart}.xlsx`;
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(Buffer.from(xlsxBytes));
+    }),
+  );
+
+  app.post(
+    '/api/v1/projects/:id/costing/export/purchase-order.pdf',
+    commercialExportRateLimiter,
+    authedRoute(async (req, res, actor) => {
+      const [project, costing] = await Promise.all([
+        activeStore.getProjectById(actor, req.params.id),
+        activeStore.getProjectCosting(actor, req.params.id),
+      ]);
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const draftInput =
+        body.draft && typeof body.draft === 'object'
+          ? PurchaseOrderDraftSchema.parse({ ...(costing.sheet.purchaseOrderDraft ?? {}), ...body.draft })
+          : costing.sheet.purchaseOrderDraft;
+      const pdfBytes = await renderPurchaseOrderPdf({
+        project,
+        sheet: costing.sheet,
+        draft: draftInput,
+        buyerName: actor.displayName || actor.email,
+      });
+      const safePo = (draftInput?.poNumber || `PO_${project.style.styleCode || 'Draft'}`).replace(
+        /[^A-Za-z0-9_-]/g,
+        '_',
+      );
+      const datePart = new Date().toISOString().slice(0, 10);
+      const fileName = `${safePo}_${datePart}.pdf`;
+      res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+      res.send(Buffer.from(pdfBytes));
     }),
   );
 

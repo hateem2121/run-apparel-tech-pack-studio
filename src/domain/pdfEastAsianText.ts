@@ -9,14 +9,25 @@ const phrasePattern =
 type EastAsianLanguage = Exclude<PdfEastAsianLocale, 'auto'>;
 type LanguagePart = { text: string; language?: EastAsianLanguage };
 
+function trimTrailingSpacesAndOpenParens(value: string): string {
+  let end = value.length;
+  while (end > 0) {
+    const ch = value[end - 1];
+    if (ch !== ' ' && ch !== '(') break;
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 export function pdfLanguageParts(text: string, locale: PdfEastAsianLocale): LanguagePart[] {
   if (!japaneseKana.test(text) && !koreanHangul.test(text) && !han.test(text)) return [{ text }];
 
   const parts: LanguagePart[] = [];
   let previousEnd = 0;
   for (const match of text.matchAll(phrasePattern)) {
-    const phrase = match[0].trimStart().replace(/[ (]+$/u, '');
-    const start = match.index + (match[0].length - match[0].trimStart().length);
+    const trimmedStart = match[0].trimStart();
+    const phrase = trimTrailingSpacesAndOpenParens(trimmedStart);
+    const start = match.index + (match[0].length - trimmedStart.length);
     const hasKana = japaneseKana.test(phrase);
     const hasHangul = koreanHangul.test(phrase);
     let language: EastAsianLanguage | undefined;

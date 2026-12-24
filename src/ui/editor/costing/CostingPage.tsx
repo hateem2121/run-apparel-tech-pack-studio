@@ -1,4 +1,4 @@
-import { Download, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, FileText, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { type ChangeEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMediaQuery } from '../../../components/useMediaQuery';
 import { computeCosting, fillCostLinesFromBom } from '../../../domain/costingEngine';
@@ -14,15 +14,18 @@ import {
   type LandedCostInputs,
   type MoqTier,
   MoqTierSchema,
+  type PurchaseOrderDraft,
+  PurchaseOrderDraftSchema,
 } from '../../../domain/costingSchemas';
 import type { TechPackProject } from '../../../domain/schemas';
-import { techPackApiClient } from '../../../services/apiClient';
+import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
 import { downloadBlob } from '../../../services/browserDownload';
 import { Button } from '../../components/Button';
 import { SelectWithCustom } from '../../components/SelectWithCustom';
 import { TextField } from '../../components/TextField';
 import { COSTING_PAGE } from '../../copy/terms';
 import { type AutosaveState, createSerializedAutosaveController } from '../autosaveHelpers';
+import { CommercialDocumentsDrawer, type CommercialDocumentTab } from './CommercialDocumentsDrawer';
 import {
   buildCostingCsv,
   type CostingNumberOptions,
@@ -45,7 +48,15 @@ export type CostingPageProps = {
   onRegisterFlush?: (handle: CostingFlushHandle | null) => void;
 };
 
+type CostingSaveStatus = 'saved' | 'dirty' | 'saving' | 'error' | 'conflict';
+
 const COSTING_AUTOSAVE_DELAY_MS = 1200;
+
+function addDaysIso(days: number): string {
+  const date = new Date();
+  date.setUTCDate(date.getUTCDate() + Math.max(0, days));
+  return date.toISOString().slice(0, 10);
+}
 
 const BRAND_OTHER_COSTS = [
   ['washingFinishing', 'Washing and finishing'],
@@ -260,6 +271,9 @@ export function CostingPage({
   const [sheet, setSheet] = useState<CostingSheetLike | null>(null);
   const [audience, setAudience] = useState<CostingAudience>(mode);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [saveStatus, setSaveStatus] = useState<CostingSaveStatus>('saved');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<CommercialDocumentTab>('cost-sheet');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   const effectiveMode: CostingAudience = mode === 'brand' || audience === 'brand' ? 'brand' : 'staff';
@@ -299,6 +313,9 @@ export function CostingPage({
     Record<string, { options: CostingNumberOptions; apply: (value: number | null) => void }>
   >({});
 
+  const saveStatusRef = useRef<CostingSaveStatus>('saved');
+  saveStatusRef.current = saveStatus;
+
   useEffect(() => {
     if (isReadOnly) {
       autosaveControllerRef.current?.cancel();
@@ -308,6 +325,7 @@ export function CostingPage({
   const performSave = useCallback(async (): Promise<boolean> => {
     const currentSheet = sheetRef.current;
     if (!currentSheet || isReadOnlyRef.current) return true;
+    if (saveStatusRef.current === 'conflict') return false;
 
     const nextErrors: Record<string, string> = { ...fieldErrorsRef.current };
     for (const [key, raw] of Object.entries(draftsRef.current)) {
@@ -327,6 +345,7 @@ export function CostingPage({
       lastErrorRef.current = errorText;
       if (mountedRef.current) {
         setFieldErrors(nextErrors);
+        setSaveStatus('error');
         setMessage({ tone: 'error', text: errorText });
       }
       const invalidInputs = errorKeys
@@ -345,6 +364,7 @@ export function CostingPage({
     const saveAsStaff = isStaffRef.current;
 
     lastErrorRef.current = null;
+    if (mountedRef.current) setSaveStatus('saving');
     onSaveStateChangeRef.current?.('saving');
 
     try {
@@ -367,6 +387,7 @@ export function CostingPage({
           setSheet(costing.sheet);
           setDrafts({});
           setFieldErrors({});
+          setSaveStatus('saved');
           setMessage(null);
         }
         onDirtyChangeRef.current?.(false);
@@ -374,9 +395,15 @@ export function CostingPage({
       }
       return true;
     } catch (error) {
-      const errorText = error instanceof Error ? error.message : 'The costing could not be saved.';
+      const isConflict = error instanceof ApiRequestError && error.status === 409;
+      const errorText = isConflict
+        ? 'Someone else updated this costing sheet. Reload the latest version before saving again.'
+        : error instanceof Error
+          ? error.message
+          : 'The costing could not be saved.';
       lastErrorRef.current = errorText;
       if (mountedRef.current) {
+        setSaveStatus(isConflict ? 'conflict' : 'error');
         setMessage({
           tone: 'error',
           text: errorText,
@@ -392,7 +419,7 @@ export function CostingPage({
     mountedRef.current = true;
     const controller = createSerializedAutosaveController({
       delayMs: COSTING_AUTOSAVE_DELAY_MS,
-      canSave: () => Boolean(sheetRef.current) && !isReadOnlyRef.current,
+      canSave: () => Boolean(sheetRef.current) && !isReadOnlyRef.current && saveStatusRef.current !== 'conflict',
       isDirty: () => dirtyRef.current,
       performSave,
     });
@@ -409,6 +436,12 @@ export function CostingPage({
     };
   }, [onRegisterFlush, performSave]);
 
+  const flushPendingSave = useCallback(async (): Promise<boolean> => {
+    const controller = autosaveControllerRef.current;
+    if (!controller) return saveStatusRef.current !== 'conflict' && saveStatusRef.current !== 'error';
+    return controller.flush();
+  }, []);
+
   const loadCosting = useCallback(async () => {
     const requestId = ++loadRequestIdRef.current;
     autosaveControllerRef.current?.cancel();
@@ -422,6 +455,7 @@ export function CostingPage({
       lastErrorRef.current = null;
       setSheet(costing.sheet);
       if (costing.audience) setAudience(costing.audience);
+      setSaveStatus('saved');
       setDrafts({});
       setFieldErrors({});
       fieldValidatorsRef.current = {};
@@ -446,7 +480,7 @@ export function CostingPage({
 
   const result = useMemo(() => (sheet ? computeCosting(sheet) : null), [sheet]);
 
-  const update = (patch: Partial<CostingSheet>) => {
+  const update = useCallback((patch: Partial<CostingSheet>) => {
     if (!sheetRef.current || isReadOnlyRef.current) return;
     const nextSheet = { ...sheetRef.current, ...patch } as CostingSheetLike;
     sheetRef.current = nextSheet;
@@ -454,11 +488,54 @@ export function CostingPage({
     dirtyRef.current = true;
     lastErrorRef.current = null;
     setSheet(nextSheet);
+    setSaveStatus((prev) => (prev === 'conflict' ? 'conflict' : 'dirty'));
     setMessage(null);
     onDirtyChangeRef.current?.(true);
     onSaveStateChangeRef.current?.('unsaved_changes');
-    autosaveControllerRef.current?.schedule();
-  };
+    if (saveStatusRef.current !== 'conflict') {
+      autosaveControllerRef.current?.schedule();
+    }
+  }, []);
+
+  const updatePoDraft = useCallback(
+    (patch: Partial<PurchaseOrderDraft>) => {
+      const current = sheetRef.current;
+      if (!current) return;
+      const nextDraft = PurchaseOrderDraftSchema.parse({
+        ...(current.purchaseOrderDraft ?? {}),
+        ...patch,
+      });
+      update({ purchaseOrderDraft: nextDraft });
+    },
+    [update],
+  );
+
+  const openPoFromQuote = useCallback(
+    (quote: FactoryQuote) => {
+      const current = sheetRef.current;
+      if (!current) return;
+      const existing = current.purchaseOrderDraft;
+      const resolvedIncoterm =
+        quote.incoterm === 'other' && quote.customIncotermLabel ? quote.customIncotermLabel : quote.incoterm;
+      const defaultPoNumber =
+        existing?.poNumber?.trim() ||
+        `PO-${project.style.styleCode || 'DRAFT'}-${new Date().toISOString().slice(0, 4)}`;
+      const nextExFactory =
+        existing?.exFactoryDate || (quote.leadTimeDays !== null ? addDaysIso(quote.leadTimeDays) : undefined);
+
+      updatePoDraft({
+        poNumber: defaultPoNumber,
+        vendorName: quote.party || existing?.vendorName || '',
+        incoterm: resolvedIncoterm || existing?.incoterm || 'FOB',
+        exFactoryDate: nextExFactory,
+        unitPrice: quote.price ?? existing?.unitPrice ?? null,
+        selectedQuoteId: quote.id,
+      });
+      setDrawerTab('purchase-order');
+      setDrawerOpen(true);
+    },
+    [project.style.styleCode, updatePoDraft],
+  );
 
   const setLine = (id: string, patch: Partial<CostLine>) => {
     if (!sheetRef.current || isReadOnlyRef.current) return;
@@ -622,12 +699,87 @@ export function CostingPage({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <p className="max-w-prose text-label text-muted">{isStaff ? COSTING_PAGE.help : COSTING_PAGE.brandHelp}</p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="quiet" isDisabled={!sheet} onPress={downloadCsv}>
+            {/* Live autosave indicator */}
+            {sheet && (
+              <div
+                className="mr-1 flex items-center gap-1.5 text-label"
+                data-testid="costing-autosave-status"
+                data-save-status={saveStatus}
+              >
+                {saveStatus === 'saving' ? (
+                  <>
+                    <RefreshCw className="size-4 animate-spin text-muted" aria-hidden />
+                    <span className="text-muted">{COSTING_PAGE.saving}</span>
+                  </>
+                ) : saveStatus === 'error' ? (
+                  <>
+                    <AlertTriangle className="size-4 text-danger" aria-hidden />
+                    <span className="text-danger">Save error</span>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      onPress={() => void flushPendingSave()}
+                      data-testid="btn-costing-retry"
+                    >
+                      {COSTING_PAGE.retrySave}
+                    </Button>
+                  </>
+                ) : saveStatus === 'conflict' ? (
+                  <>
+                    <AlertTriangle className="size-4 text-danger" aria-hidden />
+                    <span className="text-danger">Save conflict</span>
+                  </>
+                ) : saveStatus === 'dirty' ? (
+                  <>
+                    <span className="text-muted">Saving changes…</span>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      onPress={() => void flushPendingSave()}
+                      data-testid="btn-costing-save-now"
+                    >
+                      {COSTING_PAGE.saveCosting}
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="size-4 text-ok" aria-hidden />
+                    <span className="text-muted">{COSTING_PAGE.savedAutomatically}</span>
+                  </>
+                )}
+              </div>
+            )}
+            <Button variant="secondary" isDisabled={!sheet} onPress={downloadCsv} data-testid="btn-costing-csv">
               <Download className="size-4" aria-hidden />
               {COSTING_PAGE.downloadCsv}
             </Button>
+            <Button
+              variant="primary"
+              isDisabled={!sheet}
+              data-testid="btn-commercial-documents"
+              onPress={() => setDrawerOpen(true)}
+            >
+              <FileText className="size-4" aria-hidden />
+              {COSTING_PAGE.commercialDocuments}
+            </Button>
           </div>
         </div>
+
+        {saveStatus === 'conflict' && (
+          <div
+            role="alert"
+            data-testid="costing-conflict-banner"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-danger bg-wash p-3 text-label text-danger"
+          >
+            <p className="m-0">
+              {message?.text ||
+                'This costing sheet was updated in another session. Reload the latest version to avoid overwriting changes.'}
+            </p>
+            <Button size="small" onPress={() => void loadCosting()} data-testid="btn-costing-reload">
+              {COSTING_PAGE.reloadLatest}
+            </Button>
+          </div>
+        )}
 
         {!sheet && message?.tone === 'error' ? (
           <div
@@ -652,7 +804,7 @@ export function CostingPage({
                 <p className="rounded-card bg-wash p-3 text-label text-text">{message.text}</p>
               )}
             </div>
-            {message?.tone === 'error' && (
+            {message?.tone === 'error' && saveStatus !== 'conflict' && (
               <p role="alert" className="rounded-card bg-wash p-3 text-label text-danger">
                 {message.text}
               </p>
@@ -1342,16 +1494,27 @@ export function CostingPage({
                             ? ` · ${comparison.differencePct > 0 ? '+' : ''}${comparison.differencePct.toFixed(1)}% vs target`
                             : ''}
                         </span>
-                        <Button
-                          variant="quiet"
-                          aria-label={`Remove quote ${index + 1}`}
-                          onPress={() => {
-                            clearFieldPrefix(`${quote.id}-`);
-                            update({ quotes: sheet.quotes.filter((entry) => entry.id !== quote.id) });
-                          }}
-                        >
-                          <Trash2 className="size-4 text-danger" aria-hidden />
-                        </Button>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            data-testid={`btn-generate-po-quote-${index}`}
+                            onPress={() => openPoFromQuote(quote)}
+                          >
+                            {COSTING_PAGE.generatePo}
+                          </Button>
+                          <Button
+                            variant="quiet"
+                            aria-label={`Remove quote ${index + 1}`}
+                            isDisabled={isReadOnly}
+                            onPress={() => {
+                              clearFieldPrefix(`${quote.id}-`);
+                              update({ quotes: sheet.quotes.filter((entry) => entry.id !== quote.id) });
+                            }}
+                          >
+                            <Trash2 className="size-4 text-danger" aria-hidden />
+                          </Button>
+                        </div>
                       </div>
                       <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-5">
                         <TextField
@@ -1437,6 +1600,19 @@ export function CostingPage({
               />
             </section>
           )}
+
+          <CommercialDocumentsDrawer
+            isOpen={drawerOpen}
+            onOpenChange={setDrawerOpen}
+            activeTab={drawerTab}
+            onTabChange={setDrawerTab}
+            project={project}
+            sheet={sheet}
+            result={result}
+            effectiveMode={effectiveMode}
+            onUpdatePoDraft={updatePoDraft}
+            onFlushSave={flushPendingSave}
+          />
         </>
       )}
     </div>
