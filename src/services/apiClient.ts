@@ -225,6 +225,19 @@ function sleepWithSignal(delayMs: number, signal?: AbortSignal | null): Promise<
   });
 }
 
+function buildExportSourceQuery(source?: { sourceType?: PdfExportSourceType; sourceReferenceId?: string }): string {
+  if (!source?.sourceType && !source?.sourceReferenceId) return '';
+  const params = new URLSearchParams();
+  if (source.sourceType) {
+    params.set('sourceType', source.sourceType);
+  }
+  if (source.sourceType !== 'live_draft' && source.sourceReferenceId) {
+    params.set('sourceReferenceId', source.sourceReferenceId);
+  }
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const {
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
@@ -1719,21 +1732,28 @@ export const techPackApiClient = {
     });
   },
 
-  downloadProjectExcel(projectId: string) {
-    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/xlsx`, 'TechPack.xlsx');
+  downloadProjectExcel(projectId: string, source?: { sourceType?: PdfExportSourceType; sourceReferenceId?: string }) {
+    const qs = buildExportSourceQuery(source);
+    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/xlsx${qs}`, 'TechPack.xlsx');
   },
 
-  downloadProjectBomCsv(projectId: string) {
-    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/bom.csv`, 'BOM.csv');
+  downloadProjectBomCsv(projectId: string, source?: { sourceType?: PdfExportSourceType; sourceReferenceId?: string }) {
+    const qs = buildExportSourceQuery(source);
+    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/bom.csv${qs}`, 'BOM.csv');
   },
 
-  downloadProjectPomCsv(projectId: string) {
-    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/pom.csv`, 'POM.csv');
+  downloadProjectPomCsv(projectId: string, source?: { sourceType?: PdfExportSourceType; sourceReferenceId?: string }) {
+    const qs = buildExportSourceQuery(source);
+    return apiBinaryDownload(`/api/v1/projects/${encodeURIComponent(projectId)}/export/pom.csv${qs}`, 'POM.csv');
   },
 
-  downloadProjectAssetsZip(projectId: string) {
+  downloadProjectAssetsZip(
+    projectId: string,
+    source?: { sourceType?: PdfExportSourceType; sourceReferenceId?: string },
+  ) {
+    const qs = buildExportSourceQuery(source);
     return apiBinaryDownload(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/export/assets.zip`,
+      `/api/v1/projects/${encodeURIComponent(projectId)}/export/assets.zip${qs}`,
       'Artwork_Files.zip',
     );
   },

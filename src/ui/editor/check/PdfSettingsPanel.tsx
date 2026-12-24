@@ -244,7 +244,7 @@ export function PdfSettingsPanel({
 
           <div className="flex flex-col gap-3 rounded-card bg-surface p-4">
             <Select
-              label="Pack copy to print"
+              label={PDF_STUDIO.packCopyLabel}
               value={sourceType}
               onChange={(key) => {
                 if (!key) return;
@@ -268,6 +268,7 @@ export function PdfSettingsPanel({
                 {`${PDF_SOURCE_LABELS.submitted_snapshot.label} (${submissions.length})`}
               </SelectItem>
             </Select>
+            <p className="text-meta text-muted">{PDF_STUDIO.packCopyHelp}</p>
 
             {sourceType === 'revision_snapshot' && revisions.length > 0 && (
               <Select

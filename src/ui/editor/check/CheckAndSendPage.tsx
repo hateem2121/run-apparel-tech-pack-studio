@@ -56,6 +56,15 @@ const INITIAL_PRIORITY_FINDINGS = 3;
 const INITIAL_REVISIONS = 5;
 const INITIAL_RESTORE_SECTION_ITEMS = 5;
 
+type StructuredExportFormat = 'xlsx' | 'csv' | 'pom-csv' | 'zip';
+
+const STRUCTURED_EXPORT_LABELS: Record<StructuredExportFormat, string> = {
+  xlsx: 'Excel spec workbook (.xlsx)',
+  csv: 'Materials & trims CSV (.csv)',
+  'pom-csv': 'Measurements (POM) CSV (.csv)',
+  zip: 'Artwork & attached files (.zip)',
+};
+
 /**
  * Calm, plain-English Check and send screen on Paper & Ink building blocks (Plan 4, Task 5).
  * Replaces the legacy inline check markup and CustomerSubmissionStudio.
@@ -116,32 +125,93 @@ export function CheckAndSendPage({
   const [withdrawReason, setWithdrawReason] = useState('');
   const [withdrawError, setWithdrawError] = useState<string | null>(null);
   const [isWithdrawing, setIsWithdrawing] = useState(false);
-  const [downloadingFormat, setDownloadingFormat] = useState<'xlsx' | 'csv' | 'pom-csv' | 'zip' | null>(null);
-
-  const handleDownloadStructuredExport = async (format: 'xlsx' | 'csv' | 'pom-csv' | 'zip') => {
-    if (downloadingFormat) return;
-    setDownloadingFormat(format);
-    try {
-      const result =
-        format === 'xlsx'
-          ? await techPackApiClient.downloadProjectExcel(project.id)
-          : format === 'csv'
-            ? await techPackApiClient.downloadProjectBomCsv(project.id)
-            : format === 'pom-csv'
-              ? await techPackApiClient.downloadProjectPomCsv(project.id)
-              : await techPackApiClient.downloadProjectAssetsZip(project.id);
-      downloadBlob(result.blob, result.fileName);
-      onStatusMessage?.('success', `Downloaded ${result.fileName}.`);
-    } catch (err) {
-      onStatusMessage?.('error', err instanceof Error ? err.message : 'We could not prepare that download. Try again.');
-    } finally {
-      setDownloadingFormat(null);
-    }
-  };
+  const [downloadingFormat, setDownloadingFormat] = useState<StructuredExportFormat | null>(null);
+  const downloadingRef = useRef(false);
+  const [pendingExportFormat, setPendingExportFormat] = useState<StructuredExportFormat | null>(null);
+  const [savingBeforeExport, setSavingBeforeExport] = useState(false);
+  const [exportSaveError, setExportSaveError] = useState<string | null>(null);
 
   const canCustomerSubmit = !isReadOnly && canSubmitPack(activeActor, project);
   const draftSaved = autosaveStatus === 'saved';
   const isSavingDraft = autosaveStatus === 'saving';
+
+  const executeStructuredExportDownload = useCallback(
+    async (format: StructuredExportFormat) => {
+      if (downloadingRef.current) return;
+      downloadingRef.current = true;
+      setDownloadingFormat(format);
+      try {
+        const result =
+          format === 'xlsx'
+            ? await techPackApiClient.downloadProjectExcel(project.id)
+            : format === 'csv'
+              ? await techPackApiClient.downloadProjectBomCsv(project.id)
+              : format === 'pom-csv'
+                ? await techPackApiClient.downloadProjectPomCsv(project.id)
+                : await techPackApiClient.downloadProjectAssetsZip(project.id);
+        downloadBlob(result.blob, result.fileName);
+        onStatusMessage?.('success', `Downloaded ${result.fileName}.`);
+      } catch (err) {
+        onStatusMessage?.(
+          'error',
+          err instanceof Error ? err.message : 'We could not prepare that download. Try again.',
+        );
+      } finally {
+        downloadingRef.current = false;
+        setDownloadingFormat(null);
+      }
+    },
+    [onStatusMessage, project.id],
+  );
+
+  useEffect(() => {
+    if (!pendingExportFormat || !draftSaved || savingBeforeExport || downloadingFormat) return;
+    const targetFormat = pendingExportFormat;
+    setPendingExportFormat(null);
+    setExportSaveError(null);
+    void executeStructuredExportDownload(targetFormat);
+  }, [downloadingFormat, draftSaved, executeStructuredExportDownload, pendingExportFormat, savingBeforeExport]);
+
+  const handleDownloadStructuredExport = async (format: StructuredExportFormat) => {
+    if (downloadingFormat || savingBeforeExport) return;
+    if (!draftSaved && !isReadOnly) {
+      setPendingExportFormat(format);
+      setExportSaveError(null);
+      return;
+    }
+    await executeStructuredExportDownload(format);
+  };
+
+  const handleSaveAndDownloadExport = async () => {
+    if (!pendingExportFormat || savingBeforeExport || downloadingFormat) return;
+    const targetFormat = pendingExportFormat;
+    setSavingBeforeExport(true);
+    setExportSaveError(null);
+    try {
+      const saved = await onSaveProject(false);
+      if (!saved) {
+        setExportSaveError(CHECK_SEND.saveBeforeExportFailed);
+        onStatusMessage?.('error', CHECK_SEND.saveBeforeExportFailed);
+        return;
+      }
+      setPendingExportFormat(null);
+      await executeStructuredExportDownload(targetFormat);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : CHECK_SEND.saveBeforeExportFailed;
+      setExportSaveError(message);
+      onStatusMessage?.('error', message);
+    } finally {
+      setSavingBeforeExport(false);
+    }
+  };
+
+  const handleDownloadLastSavedExport = async () => {
+    if (!pendingExportFormat || savingBeforeExport || downloadingFormat) return;
+    const targetFormat = pendingExportFormat;
+    setPendingExportFormat(null);
+    setExportSaveError(null);
+    await executeStructuredExportDownload(targetFormat);
+  };
 
   const loadHistoryAndAssets = useCallback(async () => {
     setIsLoading(true);
@@ -436,6 +506,52 @@ export function CheckAndSendPage({
             )}
           </div>
         </div>
+
+        {pendingExportFormat && !draftSaved && !isReadOnly && (
+          <div data-testid="check-send-unsaved-export-prompt" className="flex flex-col gap-3 rounded-card bg-wash p-4">
+            <div className="flex flex-col gap-1">
+              <h3 className="text-label font-semibold text-text">
+                {`${CHECK_SEND.unsavedExportTitle}: ${STRUCTURED_EXPORT_LABELS[pendingExportFormat]}`}
+              </h3>
+              <p className="text-label text-muted">{CHECK_SEND.unsavedExportHelp}</p>
+            </div>
+            {exportSaveError && (
+              <p role="alert" data-testid="check-send-export-save-error" className="text-label text-danger">
+                {exportSaveError}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="small"
+                data-testid="btn-export-save-and-download"
+                isDisabled={savingBeforeExport || isSavingDraft || downloadingFormat !== null}
+                onPress={() => void handleSaveAndDownloadExport()}
+              >
+                {savingBeforeExport || isSavingDraft ? CHECK_SEND.savingAndDownloading : CHECK_SEND.saveAndDownload}
+              </Button>
+              <Button
+                size="small"
+                variant="quiet"
+                data-testid="btn-export-download-last-saved"
+                isDisabled={savingBeforeExport || downloadingFormat !== null}
+                onPress={() => void handleDownloadLastSavedExport()}
+              >
+                {CHECK_SEND.downloadLastSaved}
+              </Button>
+              <Button
+                size="small"
+                variant="quiet"
+                isDisabled={savingBeforeExport || downloadingFormat !== null}
+                onPress={() => {
+                  setPendingExportFormat(null);
+                  setExportSaveError(null);
+                }}
+              >
+                {CHECK_SEND.cancel}
+              </Button>
+            </div>
+          </div>
+        )}
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="flex flex-col gap-1 rounded-card bg-wash p-4">

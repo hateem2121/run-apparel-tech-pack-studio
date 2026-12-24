@@ -28,7 +28,9 @@ import {
   type IR2CompatibleObjectStorageDriver,
   NodeSqliteD1Driver,
 } from '../server/cloudStorageAbstraction';
+import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import { must } from './testHelpers';
 
@@ -1280,6 +1282,301 @@ test('buildBatchExportZip stores .xlsx and .pdf entries at level 0 (method 0) an
     assert.match(readmeText, /BATCH-LVL-A_Alpine_Shell\/BATCH-LVL-A_TechPack_Rev1\.pdf/);
     assert.match(readmeText, /BATCH-LVL-B_Merino_Crew\/BATCH-LVL-B_TechPack_Rev1\.xlsx/);
     assert.match(readmeText, /BATCH-LVL-B_Merino_Crew\/BATCH-LVL-B_TechPack_Rev1\.pdf/);
+  } finally {
+    driver.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('source-scoped structured export routes (.xlsx, bom.csv, pom.csv, assets.zip) resolve exact snapshots and enforce external-staff isolation', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-source-scoped-exports-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const r2 = new EphemeralFilesystemR2Driver(r2Dir);
+  const store = new SqliteTechPackStore(driver);
+  const assetSvc = new ProjectAssetStorageService(driver, r2, store);
+  const accountSvc = new AccountSessionService(driver, {
+    env: { ...process.env, NODE_ENV: 'test', ALLOW_DEV_AUTH_FIXTURES: 'true' },
+  });
+  const workflow = new SubmissionWorkflowService(store, r2, accountSvc);
+  const owner = DEV_FIXTURE_IDENTITIES.customer_alpha;
+
+  try {
+    const created = await store.createProject(owner, {
+      styleCode: 'SRC-EXP-01',
+      styleName: 'Source Scoped Tee Rev 1',
+      categoryId: 'tshirts_polos',
+    });
+
+    // Upload an artwork asset and reference it in Rev 1
+    const rev1Art = await assetSvc.uploadProjectAsset(owner, {
+      projectId: created.id,
+      fileName: 'rev1-crest.svg',
+      mimeType: 'image/svg+xml',
+      assetCategory: 'artwork_graphic',
+      encoding: 'utf8',
+      contentBase64OrUtf8:
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>',
+    });
+
+    const v1Materials = (created.materials ?? []).map((m, idx) =>
+      idx === 0 ? { ...m, materialCode: 'FAB-REV1', materialName: 'Rev 1 Jersey' } : m,
+    );
+    const v1Bom = created.bomEntries.map((b, idx) =>
+      idx === 0 ? { ...b, materialCode: 'FAB-REV1', componentName: 'Rev 1 Body Fabric' } : b,
+    );
+    const v1Poms = created.pointsOfMeasure.map((p, idx) =>
+      idx === 0
+        ? {
+            ...p,
+            pomCode: 'A01',
+            name: 'Rev 1 Chest Width',
+            baseSizeValue: {
+              ...p.baseSizeValue,
+              value: 51,
+              origin: 'user_supplied' as const,
+              updatedAt: NOW,
+              updatedBy: owner.userId,
+            },
+          }
+        : p,
+    );
+
+    const rev1Saved = await store.updateProject(owner, {
+      expectedUpdatedAt: created.updatedAt,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'Locked Rev 1 baseline',
+      project: {
+        ...created,
+        style: {
+          ...created.style,
+          referenceImageAssetIds: [rev1Art.id],
+        },
+        materials: v1Materials,
+        bomEntries: v1Bom,
+        pointsOfMeasure: v1Poms,
+      },
+    });
+    const rev1Revisions = await store.listRevisions(owner, created.id);
+    const rev1Id = must(rev1Revisions[0]?.id, 'Expected saved Rev 1 revision snapshot');
+
+    // Commit Submission #1 with rev1Art frozen
+    const sub1 = await workflow.createSubmission(owner, created.id, {
+      expectedRevision: rev1Saved.revisionNumber,
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+      selectedAssetIds: [rev1Art.id],
+      idempotencyKey: `src-exp-sub1-${created.id}`,
+    });
+    assert.equal(sub1.submission.submissionSequence, 1);
+
+    // Now advance live working draft (Rev 2) with new BOM/POM values and a post-submission asset upload
+    const latestAfterSub = await store.getProjectById(owner, created.id);
+    const draftOnlyAsset = await assetSvc.uploadProjectAsset(owner, {
+      projectId: created.id,
+      fileName: 'post-sub-draft-only.png',
+      mimeType: 'image/png',
+      assetCategory: 'reference_image',
+      encoding: 'base64',
+      contentBase64OrUtf8: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]).toString('base64'),
+    });
+
+    const v2Saved = await store.updateProject(owner, {
+      expectedUpdatedAt: latestAfterSub.updatedAt,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'Draft Rev 2 update',
+      project: {
+        ...latestAfterSub,
+        style: { ...latestAfterSub.style, styleName: 'Source Scoped Tee Rev 2' },
+        materials: (latestAfterSub.materials ?? []).map((m, idx) =>
+          idx === 0 ? { ...m, materialCode: 'FAB-REV2', materialName: 'Rev 2 Interlock' } : m,
+        ),
+        bomEntries: latestAfterSub.bomEntries.map((b, idx) =>
+          idx === 0 ? { ...b, materialCode: 'FAB-REV2', componentName: 'Rev 2 Body Fabric' } : b,
+        ),
+        pointsOfMeasure: latestAfterSub.pointsOfMeasure.map((p, idx) =>
+          idx === 0
+            ? {
+                ...p,
+                name: 'Rev 2 Chest Width',
+                baseSizeValue: {
+                  ...p.baseSizeValue,
+                  value: 62,
+                  origin: 'user_supplied' as const,
+                  updatedAt: NOW,
+                  updatedBy: owner.userId,
+                },
+              }
+            : p,
+        ),
+      },
+    });
+    assert.ok(draftOnlyAsset.id);
+    assert.ok(v2Saved.revisionNumber > rev1Saved.revisionNumber);
+
+    const app = createTechPackExpressApp({
+      projectStore: store,
+      r2Driver: r2,
+      assetService: assetSvc,
+      accountService: accountSvc,
+      autoBackup: null,
+      env: { ...process.env, NODE_ENV: 'test', ALLOW_DEV_AUTH_FIXTURES: 'true' },
+    });
+    const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const base = `http://127.0.0.1:${port}`;
+      const ownerHeaders = { 'x-dev-actor-fixture': 'customer_alpha' };
+      const staffHeaders = { 'x-dev-actor-fixture': 'run_staff' };
+      const otherTenantHeaders = { 'x-dev-actor-fixture': 'customer_beta' };
+
+      const routes = ['xlsx', 'bom.csv', 'pom.csv', 'assets.zip'] as const;
+
+      // 1. Owner default (omitted params) -> live_draft (Rev 2)
+      const draftBomRes = await fetch(`${base}/api/v1/projects/${created.id}/export/bom.csv`, {
+        headers: ownerHeaders,
+      });
+      assert.equal(draftBomRes.status, 200);
+      assert.match(draftBomRes.headers.get('content-disposition') ?? '', new RegExp(`Rev${v2Saved.revisionNumber}`));
+      assert.match(await draftBomRes.text(), /FAB-REV2/);
+
+      const draftZipRes = await fetch(`${base}/api/v1/projects/${created.id}/export/assets.zip`, {
+        headers: ownerHeaders,
+      });
+      assert.equal(draftZipRes.status, 200);
+      const draftZipEntries = Object.keys(unzipSync(new Uint8Array(await draftZipRes.arrayBuffer())));
+      assert.ok(draftZipEntries.includes('artwork/rev1-crest.svg'));
+      assert.ok(draftZipEntries.includes('reference-images/post-sub-draft-only.png'));
+
+      // 2. Owner requesting saved revision_snapshot (Rev 1) -> returns Rev 1 data and excludes unreferenced Rev 2 asset
+      const revQuery = `?sourceType=revision_snapshot&sourceReferenceId=${encodeURIComponent(rev1Id)}`;
+      const revXlsxRes = await fetch(`${base}/api/v1/projects/${created.id}/export/xlsx${revQuery}`, {
+        headers: ownerHeaders,
+      });
+      assert.equal(revXlsxRes.status, 200);
+      assert.match(revXlsxRes.headers.get('content-disposition') ?? '', new RegExp(`Rev${rev1Saved.revisionNumber}_`));
+      const revWb = new ExcelJS.Workbook();
+      await revWb.xlsx.load(await revXlsxRes.arrayBuffer());
+      const revCover = revWb.worksheets[0];
+      assert.ok(revCover);
+      let foundRev1StyleName = false;
+      revCover.eachRow((row) => {
+        if (JSON.stringify(row.values).includes('Source Scoped Tee Rev 1')) foundRev1StyleName = true;
+      });
+      assert.equal(foundRev1StyleName, true, 'Revision Excel workbook should reflect Rev 1 style name');
+
+      const revBomRes = await fetch(`${base}/api/v1/projects/${created.id}/export/bom.csv${revQuery}`, {
+        headers: ownerHeaders,
+      });
+      assert.equal(revBomRes.status, 200);
+      const revBomText = await revBomRes.text();
+      assert.match(revBomText, /FAB-REV1/);
+      assert.doesNotMatch(revBomText, /FAB-REV2/);
+
+      const revPomRes = await fetch(`${base}/api/v1/projects/${created.id}/export/pom.csv${revQuery}`, {
+        headers: ownerHeaders,
+      });
+      assert.equal(revPomRes.status, 200);
+      const revPomText = await revPomRes.text();
+      assert.match(revPomText, /Rev 1 Chest Width/);
+      assert.doesNotMatch(revPomText, /Rev 2 Chest Width/);
+
+      const revZipRes = await fetch(`${base}/api/v1/projects/${created.id}/export/assets.zip${revQuery}`, {
+        headers: ownerHeaders,
+      });
+      assert.equal(revZipRes.status, 200);
+      const revZipEntries = Object.keys(unzipSync(new Uint8Array(await revZipRes.arrayBuffer())));
+      assert.ok(revZipEntries.includes('artwork/rev1-crest.svg'));
+      assert.ok(
+        !revZipEntries.includes('reference-images/post-sub-draft-only.png'),
+        'revision_snapshot ZIP must exclude assets not referenced by that revision',
+      );
+
+      // 3. Owner requesting submitted_snapshot (Submission #1) -> returns locked Sub #1 data, _Sub1 filenames, and frozen assets only
+      const subQuery = `?sourceType=submitted_snapshot&sourceReferenceId=${encodeURIComponent(sub1.submission.id)}`;
+      for (const route of routes) {
+        const res = await fetch(`${base}/api/v1/projects/${created.id}/export/${route}${subQuery}`, {
+          headers: ownerHeaders,
+        });
+        assert.equal(res.status, 200, `Owner submitted_snapshot ${route} should succeed`);
+        assert.match(
+          res.headers.get('content-disposition') ?? '',
+          /_Sub1_/,
+          `Owner submitted_snapshot ${route} filename should include _Sub1`,
+        );
+        if (route === 'bom.csv') {
+          const text = await res.text();
+          assert.match(text, /FAB-REV1/);
+          assert.doesNotMatch(text, /FAB-REV2/);
+        } else if (route === 'pom.csv') {
+          const text = await res.text();
+          assert.match(text, /Rev 1 Chest Width/);
+          assert.doesNotMatch(text, /Rev 2 Chest Width/);
+        } else if (route === 'assets.zip') {
+          const unpackedSub = unzipSync(new Uint8Array(await res.arrayBuffer()));
+          const keys = Object.keys(unpackedSub);
+          assert.ok(keys.includes('artwork/rev1-crest.svg'));
+          assert.ok(
+            !keys.includes('reference-images/post-sub-draft-only.png'),
+            'submitted_snapshot ZIP must never leak post-submission live draft uploads',
+          );
+          assert.match(strFromU8(unpackedSub['README.txt']), /Submission #1 \(locked\)/);
+        }
+      }
+
+      // 4. External RUN staff: omitted params default to latest submitted_snapshot; explicit submitted_snapshot succeeds;
+      //    explicit live_draft or revision_snapshot are strictly rejected with 403 on all 4 routes.
+      for (const route of routes) {
+        const staffDefaultRes = await fetch(`${base}/api/v1/projects/${created.id}/export/${route}`, {
+          headers: staffHeaders,
+        });
+        assert.equal(staffDefaultRes.status, 200, `Staff default ${route} should resolve latest submitted snapshot`);
+        if (route === 'bom.csv') {
+          const text = await staffDefaultRes.text();
+          assert.match(text, /FAB-REV1/);
+          assert.doesNotMatch(text, /FAB-REV2/);
+        } else if (route === 'assets.zip') {
+          const keys = Object.keys(unzipSync(new Uint8Array(await staffDefaultRes.arrayBuffer())));
+          assert.ok(keys.includes('artwork/rev1-crest.svg'));
+          assert.ok(!keys.includes('reference-images/post-sub-draft-only.png'));
+        }
+
+        const staffSubRes = await fetch(`${base}/api/v1/projects/${created.id}/export/${route}${subQuery}`, {
+          headers: staffHeaders,
+        });
+        assert.equal(staffSubRes.status, 200, `Staff explicit submitted_snapshot ${route} should succeed`);
+
+        const staffLiveRes = await fetch(
+          `${base}/api/v1/projects/${created.id}/export/${route}?sourceType=live_draft`,
+          { headers: staffHeaders },
+        );
+        assert.equal(staffLiveRes.status, 403, `Staff live_draft ${route} must be rejected with 403`);
+
+        const staffRevRes = await fetch(`${base}/api/v1/projects/${created.id}/export/${route}${revQuery}`, {
+          headers: staffHeaders,
+        });
+        assert.equal(staffRevRes.status, 403, `Staff revision_snapshot ${route} must be rejected with 403`);
+
+        // Cross-tenant customer must be rejected with 403 even with a valid submission ID
+        const otherRes = await fetch(`${base}/api/v1/projects/${created.id}/export/${route}${subQuery}`, {
+          headers: otherTenantHeaders,
+        });
+        assert.equal(otherRes.status, 403, `Cross-tenant ${route} must be rejected with 403`);
+
+        // Invalid sourceType must return 400
+        const badSourceRes = await fetch(
+          `${base}/api/v1/projects/${created.id}/export/${route}?sourceType=invalid_source`,
+          { headers: ownerHeaders },
+        );
+        assert.equal(badSourceRes.status, 400, `Invalid sourceType on ${route} must return 400`);
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   } finally {
     driver.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });

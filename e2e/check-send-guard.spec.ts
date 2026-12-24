@@ -153,3 +153,120 @@ test('factory PDF studio renders a real PDF preview, reads page text, and downlo
   const htmlDownload = await htmlDownloadPromise;
   expect(htmlDownload.suggestedFilename()).toMatch(/Reading_copy\.html$/i);
 });
+
+test('factory PDF studio gates structured exports on unsaved draft and scopes locked exports to selected copy', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Structured export guard; once is enough');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page, 'Export Guard Hoodie V1');
+
+  // Seed Submission #1 at Rev 1
+  const sub1 = await page.request.post(`/api/v1/projects/${pack.id}/submissions`, {
+    headers: devHeaders('customer_alpha'),
+    data: {
+      includeSubmissionPdf: false,
+      expectedRevision: pack.revisionNumber,
+      confirmedByUser: true,
+      idempotencyKey: `export-guard-sub1-${pack.id}`,
+    },
+  });
+  expect(sub1.ok(), await sub1.text()).toBe(true);
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+
+  // Block saves so an edit leaves autosaveStatus in unsaved/error state
+  let blockSaves = true;
+  await page.route(`**/api/v1/projects/${pack.id}`, async (route) => {
+    if (route.request().method() === 'PUT' && blockSaves) {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Simulated save failure for test' }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  // Make an unsaved edit on Style and sizes
+  const nameField = page.getByLabel('Product name');
+  await nameField.fill('Export Guard Hoodie [UNSAVED]');
+  await expect(page.getByTestId('editor-bar')).toContainText(/Not saved yet|Could not save/);
+
+  // Open Factory PDF Studio
+  await page.getByTestId('editor-bar').getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Factory PDF' }).click();
+  await expect(page.getByTestId('pdf-publishing-studio')).toBeVisible();
+
+  // Open More exports: all 6 items should be disabled under Source: Working draft (unsaved)
+  await page.getByTestId('btn-pdf-studio-more-exports').click();
+  await expect(page.getByTestId('pdf-studio-export-source-summary')).toHaveText('Source: Working draft (unsaved)');
+  for (const label of [
+    'Download reading copy',
+    'Open PDF to print',
+    'Excel spec workbook (.xlsx)',
+    'Materials & trims CSV (.csv)',
+    'Measurements (POM) CSV (.csv)',
+    'Artwork & attached files (.zip)',
+  ]) {
+    await expect(page.getByRole('menuitem', { name: label })).toHaveAttribute('aria-disabled', 'true');
+  }
+  await page.keyboard.press('Escape');
+
+  // Switch Pack copy to export -> Submitted round (1)
+  await page.getByRole('button', { name: /Pack copy to export/i }).click();
+  await page.getByRole('option', { name: /Submitted round/i }).click();
+
+  // Structured exports should now be enabled and scoped to Submission #1 (locked)
+  await page.getByTestId('btn-pdf-studio-more-exports').click();
+  await expect(page.getByTestId('pdf-studio-export-source-summary')).toHaveText('Source: Submission #1 (locked)');
+  const bomItem = page.getByRole('menuitem', { name: 'Materials & trims CSV (.csv)' });
+  await expect(bomItem).not.toHaveAttribute('aria-disabled', 'true');
+
+  const bomDownloadPromise = page.waitForEvent('download');
+  await bomItem.click();
+  const bomDownload = await bomDownloadPromise;
+  expect(bomDownload.suggestedFilename()).toMatch(/_Sub1_.*\.csv$/i);
+  await expect(page.getByTestId('pdf-studio-status-banner')).toContainText('Submission #1 (locked)');
+
+  // Now close Factory PDF Studio and test Check and send save-first inline prompt
+  await page.getByRole('button', { name: /Close factory PDF/i }).click();
+  await goToStep(page, 'Check and send');
+  await expect(page.getByTestId('customer-submission-studio')).toBeVisible();
+
+  // Trigger Excel export while unsaved -> shows inline prompt instead of downloading
+  let unexpectedDownload = false;
+  const onDownload = () => {
+    unexpectedDownload = true;
+  };
+  page.on('download', onDownload);
+  await page.getByTestId('btn-download-other-formats').click();
+  await page.getByRole('menuitem', { name: 'Excel spec workbook (.xlsx)' }).click();
+  await expect(page.getByTestId('check-send-unsaved-export-prompt')).toBeVisible();
+  expect(unexpectedDownload).toBe(false);
+
+  // Clicking Save and download while save fails must block download and show error
+  await page.getByTestId('btn-export-save-and-download').click();
+  await expect(page.getByTestId('check-send-export-save-error')).toBeVisible();
+  expect(unexpectedDownload).toBe(false);
+  page.off('download', onDownload);
+
+  // Clicking Download last saved copy downloads immediately
+  const lastSavedDownloadPromise = page.waitForEvent('download');
+  await page.getByTestId('btn-export-download-last-saved').click();
+  const lastSavedDownload = await lastSavedDownloadPromise;
+  expect(lastSavedDownload.suggestedFilename()).toMatch(/\.xlsx$/i);
+
+  // Unblock saves and verify Save and download succeeds
+  blockSaves = false;
+  await page.getByTestId('btn-download-other-formats').click();
+  await page.getByRole('menuitem', { name: 'Measurements (POM) CSV (.csv)' }).click();
+  await expect(page.getByTestId('check-send-unsaved-export-prompt')).toBeVisible();
+  const savedPomDownloadPromise = page.waitForEvent('download');
+  await page.getByTestId('btn-export-save-and-download').click();
+  const savedPomDownload = await savedPomDownloadPromise;
+  expect(savedPomDownload.suggestedFilename()).toMatch(/\.csv$/i);
+});

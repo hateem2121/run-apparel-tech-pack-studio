@@ -537,10 +537,13 @@ export const PDF_STUDIO = {
   saving: 'Saving…',
   openToPrint: 'Open PDF to print',
   printSettings: 'Print settings',
-  unsavedTitle: 'This pack has unsaved changes',
-  unsavedHelp: 'Save first if you want your new edits in the PDF.',
+  unsavedTitle: 'Save before exporting working draft',
+  unsavedHelp: 'Your edits are not saved yet. Save first so PDF, Excel, CSV and ZIP files have them.',
   previewLastSaved: 'Preview last saved pack',
   saveAndPreview: 'Save and preview',
+  moreExportsLockedNote: 'Save edits or pick a locked copy to export.',
+  packCopyLabel: 'Pack copy to export',
+  packCopyHelp: 'Applies to PDF, Excel, CSV and artwork ZIP.',
   staleSettings: 'Print settings changed. Refresh the preview before you download.',
   stalePack: 'The pack was saved again. Refresh the preview before you download.',
   warningsHelp: 'Check these items before you send the file to a factory.',
@@ -612,6 +615,12 @@ export const CHECK_SEND = {
   sending: 'Sending for review…',
   done: 'Done',
   cancel: 'Cancel',
+  unsavedExportTitle: 'Save before downloading',
+  unsavedExportHelp: 'Your edits are not saved yet. Save first, or download the last saved copy.',
+  saveAndDownload: 'Save and download',
+  savingAndDownloading: 'Saving…',
+  downloadLastSaved: 'Download last saved copy',
+  saveBeforeExportFailed: 'Could not save your edits. The file was not downloaded.',
 } as const;
 
 /** The words in Staff Review Queue and Workspace (Plan 5). Help texts are held to grade 6. */
