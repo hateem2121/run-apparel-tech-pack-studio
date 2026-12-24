@@ -128,7 +128,7 @@ async function startServer(app: ReturnType<typeof createTechPackExpressApp>) {
   };
 }
 
-test('GET /api/v1/projects/:id runs 3 SQL queries for customer/staff/admin and 2 for factory with exact visibility parity', async () => {
+test('GET /api/v1/projects/:id runs 3 SQL queries for customer, 4 for external staff/admin, and 2 for factory with exact visibility parity', async () => {
   const h = createHarness();
   const srv = await startServer(h.app);
   try {
@@ -243,7 +243,7 @@ test('GET /api/v1/projects/:id runs 3 SQL queries for customer/staff/admin and 2
       `Customer GET /api/v1/projects/:id must execute 3 SQL queries, got ${recorder.queries.length}:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`,
     );
 
-    // 2. Staff GET /api/v1/projects/:id (external submitted project) -> 1 projects read, 3 total SQL queries
+    // 2. Staff GET /api/v1/projects/:id (external submitted project) -> 1 projects read, 4 total SQL queries
     recorder.reset();
     const staffRes = await fetch(`${srv.baseUrl}/api/v1/projects/${created.id}`, {
       headers: { 'x-dev-actor-fixture': 'run_staff', connection: 'close' },
@@ -261,11 +261,11 @@ test('GET /api/v1/projects/:id runs 3 SQL queries for customer/staff/admin and 2
     );
     assert.equal(
       recorder.queries.length,
-      3,
-      `Staff GET /api/v1/projects/:id must execute 3 SQL queries, got ${recorder.queries.length}:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`,
+      4,
+      `Staff GET /api/v1/projects/:id must execute 4 SQL queries, got ${recorder.queries.length}:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`,
     );
 
-    // 3. Admin GET /api/v1/projects/:id -> 3 total SQL queries
+    // 3. Admin GET /api/v1/projects/:id -> 4 total SQL queries
     recorder.reset();
     const adminRes = await fetch(`${srv.baseUrl}/api/v1/projects/${created.id}`, {
       headers: { 'x-dev-actor-fixture': 'run_admin', connection: 'close' },
@@ -273,8 +273,8 @@ test('GET /api/v1/projects/:id runs 3 SQL queries for customer/staff/admin and 2
     assert.equal(adminRes.status, 200);
     assert.equal(
       recorder.queries.length,
-      3,
-      `Admin GET /api/v1/projects/:id must execute 3 SQL queries, got ${recorder.queries.length}`,
+      4,
+      `Admin GET /api/v1/projects/:id must execute 4 SQL queries, got ${recorder.queries.length}`,
     );
 
     // 4. Factory getProjectDetail & HTTP GET -> 2 total SQL queries (projects + submissions LIMIT 1), redacted comments
@@ -405,6 +405,124 @@ test('PUT /api/v1/projects/:id autosave runs 1 projects read, 0 submissions quer
       recorder.queries.length,
       5,
       `PUT /api/v1/projects/:id must execute 5 SQL queries, got ${recorder.queries.length}:\n${recorder.queries.map((q) => q.sql).join('\n---\n')}`,
+    );
+  } finally {
+    await srv.close();
+    h.cleanup();
+  }
+});
+
+test('GET /api/v1/projects/:id with multiple submissions omits immutable_payload_json from project_id query and fetches only latest payload by id', async () => {
+  const h = createHarness();
+  const srv = await startServer(h.app);
+  try {
+    const alpha = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const created = await h.store.createProject(alpha, {
+      styleCode: 'MULTI-SUB-01',
+      styleName: 'Multi Submission Rev 1',
+      categoryId: 'hoodies_sweatshirts',
+    });
+
+    const sub1 = await h.workflowService.createSubmission(alpha, created.id, {
+      customerNotes: 'Submission 1',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+
+    const rev2Base = await h.store.getProjectById(alpha, created.id);
+    await h.store.updateProject(alpha, {
+      project: {
+        ...rev2Base,
+        style: { ...rev2Base.style, styleName: 'Multi Submission Rev 2' },
+      },
+      expectedRevision: rev2Base.revisionNumber,
+      expectedUpdatedAt: rev2Base.updatedAt,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'Rev 2',
+    });
+    await h.workflowService.createSubmission(alpha, created.id, {
+      customerNotes: 'Submission 2',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+
+    const rev3Base = await h.store.getProjectById(alpha, created.id);
+    await h.store.updateProject(alpha, {
+      project: {
+        ...rev3Base,
+        style: { ...rev3Base.style, styleName: 'Multi Submission Rev 3 Latest' },
+      },
+      expectedRevision: rev3Base.revisionNumber,
+      expectedUpdatedAt: rev3Base.updatedAt,
+      saveRevisionSnapshot: true,
+      revisionNotes: 'Rev 3',
+    });
+    const sub3 = await h.workflowService.createSubmission(alpha, created.id, {
+      customerNotes: 'Submission 3',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+
+    const unsubmitted = await h.store.createProject(alpha, {
+      styleCode: 'MULTI-DRAFT-01',
+      styleName: 'Unsubmitted Draft',
+      categoryId: 'tshirts_polos',
+    });
+
+    const recorder = instrumentDriver(h.store.driver);
+
+    for (const fixture of ['run_staff', 'run_admin'] as const) {
+      recorder.reset();
+      const res = await fetch(`${srv.baseUrl}/api/v1/projects/${created.id}`, {
+        headers: { 'x-dev-actor-fixture': fixture, connection: 'close' },
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.project.style.styleName, 'Multi Submission Rev 3 Latest');
+      assert.equal(body.submissions.length, 3);
+      assert.equal(body.submissions[0].id, sub3.submission.id);
+      assert.notEqual(sub3.submission.id, sub1.submission.id);
+
+      assert.equal(
+        recorder.queries.length,
+        4,
+        `${fixture} GET must execute 4 bounded SQL queries with 3 submissions, got ${recorder.queries.length}`,
+      );
+
+      const historyQueries = recorder.queries.filter(
+        (q) =>
+          !/\bFROM\s+project_revisions\b/i.test(q.sql) &&
+          /\bFROM\s+submissions\b/i.test(q.sql) &&
+          /\bWHERE\s+project_id\s*=\s*\?/i.test(q.sql),
+      );
+      assert.equal(historyQueries.length, 1, `${fixture} must run 1 submissions WHERE project_id = ? query`);
+      assert.equal(
+        /immutable_payload_json/i.test(historyQueries[0].sql),
+        false,
+        `${fixture} submissions WHERE project_id = ? query must omit immutable_payload_json`,
+      );
+
+      const payloadByIdQueries = recorder.queries.filter((q) =>
+        /\bSELECT\s+immutable_payload_json\s+FROM\s+submissions\s+WHERE\s+id\s*=\s*\?/i.test(q.sql),
+      );
+      assert.equal(
+        payloadByIdQueries.length,
+        1,
+        `${fixture} must run exactly 1 immutable_payload_json lookup by submission id`,
+      );
+      assert.deepEqual(payloadByIdQueries[0].boundValues, [sub3.submission.id]);
+    }
+
+    // Denied staff read of unsubmitted customer project must not fetch immutable_payload_json
+    recorder.reset();
+    const deniedRes = await fetch(`${srv.baseUrl}/api/v1/projects/${unsubmitted.id}`, {
+      headers: { 'x-dev-actor-fixture': 'run_staff', connection: 'close' },
+    });
+    assert.equal(deniedRes.status, 403);
+    assert.equal(
+      recorder.queries.filter((q) => /immutable_payload_json/i.test(q.sql)).length,
+      0,
+      'Denied staff read must not query immutable_payload_json',
     );
   } finally {
     await srv.close();
