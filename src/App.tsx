@@ -377,6 +377,7 @@ export default function App() {
     'unauthenticated',
   );
   const [devAuthFixturesEnabled, setDevAuthFixturesEnabled] = useState<boolean>(false);
+  const [selfServeSignupEnabled, setSelfServeSignupEnabled] = useState<boolean>(true);
   const [emailDeliveryMode, setEmailDeliveryMode] = useState<'email' | 'development_outbox' | 'unavailable'>(
     'unavailable',
   );
@@ -718,6 +719,7 @@ export default function App() {
       setAccountKnown(true);
       setAuthMode(status.authMode || (status.activeActor ? 'session_cookie' : 'unauthenticated'));
       setDevAuthFixturesEnabled(Boolean(status.devAuthFixturesEnabled));
+      setSelfServeSignupEnabled(status.selfServeSignupEnabled !== false);
       setEmailDeliveryMode(status.emailDeliveryMode ?? 'unavailable');
       if (status.bootstrapStatus) setBootstrapStatus(status.bootstrapStatus);
       setAvailableFixtures(status.availableDevFixtures || []);
@@ -1744,6 +1746,7 @@ export default function App() {
                   <SignInPage
                     emailDeliveryMode={emailDeliveryMode}
                     bootstrapStatus={bootstrapStatus}
+                    selfServeSignupEnabled={selfServeSignupEnabled}
                     notice={signInNotice}
                     onAuthChanged={async () => {
                       setSignInNotice(null);
@@ -1770,6 +1773,20 @@ export default function App() {
 
             {activeNav === 'workspace' && activeActor && (
               <div className="space-y-6">
+                {activeActor.billingReadOnly && (
+                  <section
+                    role="status"
+                    data-testid="billing-readonly-banner"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-card bg-surface p-4 text-text sm:p-5"
+                  >
+                    <p className="text-label">
+                      Your trial has ended. You can still view and export tech packs, but editing needs a paid plan.
+                    </p>
+                    <Button variant="secondary" size="small" onPress={() => setActiveNav('account')}>
+                      Upgrade plan
+                    </Button>
+                  </section>
+                )}
                 {activeActor.role === 'admin' && (
                   <section
                     aria-label="Administration"

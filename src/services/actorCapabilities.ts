@@ -22,11 +22,15 @@ export function isBrandViewer(actor: ActorIdentity | null | undefined): boolean 
   return Boolean(actor && actor.role === 'customer' && actor.brandRole === 'viewer');
 }
 
+function isBillingReadOnly(actor: ActorIdentity | null | undefined): boolean {
+  return Boolean(actor && actor.role === 'customer' && actor.billingReadOnly);
+}
+
 export function canCreatePack(actor: ActorIdentity | null | undefined): boolean {
   if (!isActiveActor(actor)) {
     return false;
   }
-  if (actor.role === 'factory' || isBrandViewer(actor)) {
+  if (actor.role === 'factory' || isBrandViewer(actor) || isBillingReadOnly(actor)) {
     return false;
   }
   return true;
@@ -39,7 +43,7 @@ export function canMutatePack(
   if (!isActiveActor(actor) || !project) {
     return false;
   }
-  if (actor.role === 'factory' || isBrandViewer(actor)) {
+  if (actor.role === 'factory' || isBrandViewer(actor) || isBillingReadOnly(actor)) {
     return false;
   }
   return project.organizationId === actor.organizationId;
@@ -52,7 +56,7 @@ export function canSubmitPack(
   if (!isActiveActor(actor) || !project) {
     return false;
   }
-  if (isBrandViewer(actor)) {
+  if (isBrandViewer(actor) || isBillingReadOnly(actor)) {
     return false;
   }
   return (
@@ -69,7 +73,7 @@ export function canReplyFactoryComments(
   if (!isActiveActor(actor) || !project) {
     return false;
   }
-  if (project.lifecycleState === 'archived' || isBrandViewer(actor)) {
+  if (project.lifecycleState === 'archived' || isBrandViewer(actor) || isBillingReadOnly(actor)) {
     return false;
   }
   if (actor.role === 'factory' || actor.role === 'staff' || actor.role === 'admin') {

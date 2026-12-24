@@ -64,6 +64,7 @@ const adminMember = makeActor({
 });
 const suspendedOwner = makeActor({ userId: 'usr_suspended', accountStatus: 'suspended' });
 const pendingEditor = makeActor({ userId: 'usr_pending', brandRole: 'editor', accountStatus: 'pending_activation' });
+const billingReadOnlyOwner = makeActor({ userId: 'usr_billing_ro', brandRole: 'owner', billingReadOnly: true });
 const incompleteActor = makeActor({ userId: '', organizationId: '' });
 
 const ALL_ACTORS: Array<{ name: string; actor: ActorIdentity }> = [
@@ -75,6 +76,7 @@ const ALL_ACTORS: Array<{ name: string; actor: ActorIdentity }> = [
   { name: 'admin member', actor: adminMember },
   { name: 'suspended owner', actor: suspendedOwner },
   { name: 'pending editor', actor: pendingEditor },
+  { name: 'billing read-only owner', actor: billingReadOnlyOwner },
   { name: 'incomplete actor', actor: incompleteActor },
 ];
 

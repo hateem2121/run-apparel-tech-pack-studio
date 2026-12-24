@@ -35,6 +35,42 @@ export class RateLimitError extends Error {
   }
 }
 
+export class SeatLimitExceededError extends Error {
+  public readonly statusCode = 409;
+  public readonly code = 'SEAT_LIMIT_EXCEEDED';
+  public readonly usedSeats: number;
+  public readonly seatLimit: number;
+  public readonly activeMembers: number;
+  public readonly pendingInvitations: number;
+  constructor(params: {
+    message: string;
+    usedSeats: number;
+    seatLimit: number;
+    activeMembers: number;
+    pendingInvitations: number;
+  }) {
+    super(params.message);
+    this.name = 'SeatLimitExceededError';
+    this.usedSeats = params.usedSeats;
+    this.seatLimit = params.seatLimit;
+    this.activeMembers = params.activeMembers;
+    this.pendingInvitations = params.pendingInvitations;
+  }
+}
+
+/**
+ * Gates public self-serve brand trial signup behind `ALLOW_SELF_SERVE_SIGNUP`.
+ * Enabled by default unless explicitly set to `false` or `0`.
+ */
+export function isSelfServeSignupAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env.ALLOW_SELF_SERVE_SIGNUP;
+  if (raw === undefined || raw.trim() === '') {
+    return true;
+  }
+  const normalized = raw.trim().toLowerCase();
+  return normalized !== 'false' && normalized !== '0' && normalized !== 'off';
+}
+
 /**
  * Determines whether isolated development identity fixtures are permitted in the current runtime.
  *
@@ -151,11 +187,15 @@ class IdentityAccessService implements IIdentityAccessService {
     return actor.role === 'customer' && actor.brandRole === 'viewer';
   }
 
+  private isBillingReadOnly(actor: ActorIdentity): boolean {
+    return actor.role === 'customer' && Boolean(actor.billingReadOnly);
+  }
+
   canCreateProject(actor: ActorIdentity): boolean {
     if (!this.isActiveActor(actor)) {
       return false;
     }
-    if (actor.role === 'factory' || this.isBrandViewer(actor)) {
+    if (actor.role === 'factory' || this.isBrandViewer(actor) || this.isBillingReadOnly(actor)) {
       return false;
     }
     return true;
@@ -193,7 +233,7 @@ class IdentityAccessService implements IIdentityAccessService {
     if (!this.isActiveActor(actor)) {
       return false;
     }
-    if (actor.role === 'factory' || this.isBrandViewer(actor)) return false;
+    if (actor.role === 'factory' || this.isBrandViewer(actor) || this.isBillingReadOnly(actor)) return false;
     return project.organizationId === actor.organizationId;
   }
 
@@ -201,7 +241,7 @@ class IdentityAccessService implements IIdentityAccessService {
     if (!this.isActiveActor(actor)) {
       return false;
     }
-    if (this.isBrandViewer(actor)) {
+    if (this.isBrandViewer(actor) || this.isBillingReadOnly(actor)) {
       return false;
     }
     return (
@@ -232,7 +272,7 @@ class IdentityAccessService implements IIdentityAccessService {
     if (!this.isActiveActor(actor)) {
       return false;
     }
-    if (actor.role === 'factory' || this.isBrandViewer(actor)) {
+    if (actor.role === 'factory' || this.isBrandViewer(actor) || this.isBillingReadOnly(actor)) {
       return false;
     }
     return project.organizationId === actor.organizationId;
@@ -242,7 +282,7 @@ class IdentityAccessService implements IIdentityAccessService {
     if (!this.isActiveActor(actor)) {
       return false;
     }
-    if (actor.role === 'factory' || this.isBrandViewer(actor)) {
+    if (actor.role === 'factory' || this.isBrandViewer(actor) || this.isBillingReadOnly(actor)) {
       return false;
     }
     return project.organizationId === actor.organizationId;
