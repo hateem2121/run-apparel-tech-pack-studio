@@ -58,6 +58,8 @@ export function filterIsSet(filter: ProjectListFilter): boolean {
       (filter.categoryId && filter.categoryId !== 'all') ||
       (filter.lifecycleState && filter.lifecycleState !== 'all_active') ||
       (filter.folder && filter.folder !== 'all') ||
+      (filter.season && filter.season !== 'all') ||
+      (filter.tag && filter.tag !== 'all') ||
       filter.onlyFavorites ||
       (filter.sortBy && filter.sortBy !== 'updated_desc'),
   );

@@ -9,17 +9,24 @@
  * routes do not pull TechPackProjectSchema or zod into the initial bundle.
  */
 
+export type DashboardViewMode = 'table' | 'cards' | 'board';
+
 export interface WorkspaceLayoutPreferences {
   leftNavWidthPx: number;
   rightInspectorWidthPx: number;
   isLeftNavCollapsed: boolean;
   isRightInspectorCollapsed: boolean;
   tableDensity: 'compact' | 'comfortable';
-  dashboardViewMode: 'table' | 'cards';
+  dashboardViewMode: DashboardViewMode;
   /** Each person's Simple or Expert view, by user id (src/ui/editor/viewPreference.ts). */
   editorViewByUser?: Record<string, 'simple' | 'expert'>;
   /** Each person's Step 2 measurement layout, by user id (src/ui/editor/viewPreference.ts). */
   measurementLayoutByUser?: Record<string, 'cards' | 'table'>;
+}
+
+function normalizeDashboardViewMode(value: unknown): DashboardViewMode {
+  if (value === 'table' || value === 'board') return value;
+  return 'cards';
 }
 
 function normalizeEditorViews(value: unknown): Record<string, 'simple' | 'expert'> | undefined {
@@ -72,7 +79,7 @@ export function loadWorkspacePreferences(): WorkspaceLayoutPreferences {
       isLeftNavCollapsed: Boolean(parsed.isLeftNavCollapsed),
       isRightInspectorCollapsed: Boolean(parsed.isRightInspectorCollapsed),
       tableDensity: parsed.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
-      dashboardViewMode: parsed.dashboardViewMode === 'table' ? 'table' : 'cards',
+      dashboardViewMode: normalizeDashboardViewMode(parsed.dashboardViewMode),
       editorViewByUser: normalizeEditorViews(parsed.editorViewByUser),
       measurementLayoutByUser: normalizeMeasurementLayouts(parsed.measurementLayoutByUser),
     };
@@ -92,7 +99,7 @@ export function saveWorkspacePreferences(
     isLeftNavCollapsed: Boolean(merged.isLeftNavCollapsed),
     isRightInspectorCollapsed: Boolean(merged.isRightInspectorCollapsed),
     tableDensity: merged.tableDensity === 'comfortable' ? 'comfortable' : 'compact',
-    dashboardViewMode: merged.dashboardViewMode === 'table' ? 'table' : 'cards',
+    dashboardViewMode: normalizeDashboardViewMode(merged.dashboardViewMode),
     editorViewByUser: normalizeEditorViews(merged.editorViewByUser),
     measurementLayoutByUser: normalizeMeasurementLayouts(merged.measurementLayoutByUser),
   };

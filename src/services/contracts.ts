@@ -144,8 +144,45 @@ export interface ProjectListFilter {
   categoryId?: ProductCategoryId | 'all';
   lifecycleState?: ProjectLifecycleState | 'all_active' | 'all';
   folder?: string | 'all';
+  season?: string | 'all';
+  tag?: string | 'all';
   onlyFavorites?: boolean;
-  sortBy?: 'updated_desc' | 'updated_asc' | 'name_asc' | 'code_asc';
+  sortBy?: 'updated_desc' | 'updated_asc' | 'name_asc' | 'code_asc' | 'season_asc' | 'status_asc';
+}
+
+export interface ManagedFolderSummary {
+  name: string;
+  projectCount: number;
+  isDefault: boolean;
+}
+
+export interface BatchUpdateProjectsInput {
+  projectIds: string[];
+  folder?: string;
+  lifecycleState?: 'draft' | 'in_progress';
+  seasonOrCollection?: string;
+  addTags?: string[];
+  removeTags?: string[];
+  archiveAction?: 'archive' | 'restore';
+}
+
+export interface BatchUpdateProjectItemResult {
+  projectId: string;
+  ok: boolean;
+  error?: string;
+  project?: {
+    id: string;
+    lifecycleState: ProjectLifecycleState;
+    folder: string;
+    seasonOrCollection: string;
+    tags: string[];
+  };
+}
+
+export interface BatchUpdateProjectsResponse {
+  updatedCount: number;
+  failedCount: number;
+  results: BatchUpdateProjectItemResult[];
 }
 
 export type ProjectListEntry = Pick<

@@ -81,6 +81,8 @@ import type {
   AccountProfileRecord,
   ActiveSessionSummary,
   ActorIdentity,
+  BatchUpdateProjectsInput,
+  BatchUpdateProjectsResponse,
   BillingCycle,
   BillingSummary,
   CreateProjectInput,
@@ -91,6 +93,7 @@ import type {
   GuestShareLinkSummary,
   InstantiateProjectFromTemplateInput,
   InvitationRecord,
+  ManagedFolderSummary,
   ProjectListEntry,
   ProjectListFilter,
   TeamMemberSummary,
@@ -879,6 +882,8 @@ export const techPackApiClient = {
     if (filter?.categoryId) params.set('category', filter.categoryId);
     if (filter?.lifecycleState) params.set('state', filter.lifecycleState);
     if (filter?.folder) params.set('folder', filter.folder);
+    if (filter?.season) params.set('season', filter.season);
+    if (filter?.tag) params.set('tag', filter.tag);
     if (filter?.onlyFavorites) params.set('favorites', 'true');
     if (filter?.sortBy) params.set('sort', filter.sortBy);
     const result = await apiRequest<{ projects: ProjectListEntry[]; actor: ActorIdentity }>(
@@ -1774,6 +1779,31 @@ export const techPackApiClient = {
 
   downloadBatchExportZip(input: { projectIds: string[]; includeFactoryPdfs?: boolean; title?: string }) {
     return apiBinaryDownload('/api/v1/projects/batch/export.zip', 'Batch_Export.zip', { method: 'POST', body: input });
+  },
+
+  listFolders() {
+    return apiRequest<{ folders: ManagedFolderSummary[] }>('/api/v1/folders');
+  },
+
+  createFolder(name: string) {
+    return apiRequest<{ folder: ManagedFolderSummary }>('/api/v1/folders', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    });
+  },
+
+  renameFolder(fromName: string, toName: string) {
+    return apiRequest<{ fromName: string; toName: string; updatedCount: number }>('/api/v1/folders/rename', {
+      method: 'POST',
+      body: JSON.stringify({ fromName, toName }),
+    });
+  },
+
+  batchUpdateProjects(input: BatchUpdateProjectsInput) {
+    return apiRequest<BatchUpdateProjectsResponse>('/api/v1/projects/batch/update', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 
   // Brand-Scoped Shared Material & Colorway Library

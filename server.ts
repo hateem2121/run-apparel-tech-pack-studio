@@ -413,8 +413,11 @@ export function createTechPackExpressApp(options?: {
     next();
   });
 
-  // Rate-limit API routes to protect authenticated and resource-intensive endpoints from abuse
-  const configuredApiRateLimitMax = Number.parseInt(env.API_RATE_LIMIT_MAX ?? '', 10);
+  // Rate-limit API routes to protect authenticated and resource-intensive endpoints from abuse (CWE-770 / CWE-307).
+  const configuredApiRateLimitMax = Number.parseInt(
+    env.API_RATE_LIMIT_MAX ?? env.TECHPACK_API_RATE_LIMIT_MAX ?? '',
+    10,
+  );
   const apiRateLimitMax =
     Number.isFinite(configuredApiRateLimitMax) && configuredApiRateLimitMax > 0
       ? configuredApiRateLimitMax
@@ -422,14 +425,18 @@ export function createTechPackExpressApp(options?: {
         ? 600
         : 10_000;
   const apiRateLimiter = rateLimit({
-    windowMs: 60 * 1000,
+    windowMs: 60_000,
     limit: apiRateLimitMax,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     validate: { xForwardedForHeader: false },
-    message: {
-      error: 'Too many requests. Please wait a moment and try again.',
-      code: 'RATE_LIMITED',
+    handler: (_req, res) => {
+      res.setHeader('Retry-After', '60');
+      res.status(429).json({
+        error: 'Too many requests. Please wait a moment and try again.',
+        code: 'RATE_LIMITED',
+        retryAfterSeconds: 60,
+      });
     },
   });
   app.use('/api/v1', apiRateLimiter);
@@ -1162,6 +1169,8 @@ export function createTechPackExpressApp(options?: {
         categoryId: ((req.query.category as string) || 'all') as ProjectListFilter['categoryId'],
         lifecycleState: ((req.query.state as string) || 'all_active') as ProjectListFilter['lifecycleState'],
         folder: (req.query.folder as string) || 'all',
+        season: (req.query.season as string) || 'all',
+        tag: (req.query.tag as string) || 'all',
         onlyFavorites: req.query.favorites === 'true',
         sortBy: ((req.query.sort as string) || 'updated_desc') as ProjectListFilter['sortBy'],
       };
@@ -3011,6 +3020,48 @@ export function createTechPackExpressApp(options?: {
       const fileName = `${safeStyle}_POM_Rev${project.revisionNumber}${submissionSuffix}_${datePart}.csv`;
 
       sendPrivateAttachment(res, 'text/csv; charset=utf-8', fileName, Buffer.from(csvText, 'utf8'));
+    }),
+  );
+
+  // Managed Organization Folders (List, Create, Rename)
+  app.get(
+    '/api/v1/folders',
+    authedRoute(async (_req, res, actor) => {
+      const folders = await activeStore.listFolders(actor);
+      res.json({ folders });
+    }),
+  );
+
+  app.post(
+    '/api/v1/folders',
+    authedRoute(async (req, res, actor) => {
+      const folder = await activeStore.createFolder(actor, req.body?.name);
+      res.status(201).json({ folder });
+    }),
+  );
+
+  app.post(
+    '/api/v1/folders/rename',
+    authedRoute(async (req, res, actor) => {
+      const result = await activeStore.renameFolder(actor, req.body?.fromName, req.body?.toName);
+      res.json(result);
+    }),
+  );
+
+  // Transactional Batch Style Mutation (Move folder, Stage update, Season/Tags, Archive/Restore)
+  app.post(
+    '/api/v1/projects/batch/update',
+    authedRoute(async (req, res, actor) => {
+      const rawBody = req.body ?? {};
+      const projectIds = Array.isArray(rawBody.projectIds)
+        ? rawBody.projectIds.filter((id: unknown): id is string => typeof id === 'string')
+        : [];
+      const latestSubmissions =
+        rawBody.lifecycleState !== undefined && projectIds.length > 0
+          ? await activeWorkflowSvc.getLatestSubmissionSummariesByProjectIds(actor, projectIds)
+          : undefined;
+      const result = await activeStore.batchUpdateProjects(actor, rawBody, latestSubmissions);
+      res.json(result);
     }),
   );
 
