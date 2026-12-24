@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { LibraryListStatusState } from './LibraryDrawerShell';
 
 export function isAbortError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && 'name' in err && err.name === 'AbortError';
 }
-
-type LibraryListStatus = {
-  message: string | null;
-  key: number;
-};
 
 type UseLibraryListLoaderOptions<TResult> = {
   isFormOpen: boolean;
@@ -29,7 +25,7 @@ export function useLibraryListLoader<TResult>({
   onError,
 }: UseLibraryListLoaderOptions<TResult>) {
   const [loading, setLoading] = useState(false);
-  const [listStatus, setListStatus] = useState<LibraryListStatus>({ message: null, key: 0 });
+  const [listStatus, setListStatus] = useState<LibraryListStatusState>({ message: null, key: 0 });
 
   const isFormOpenRef = useRef(isFormOpen);
   isFormOpenRef.current = isFormOpen;

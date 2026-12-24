@@ -28,9 +28,14 @@ import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
 import { PantoneSwatchCombobox } from '../../components/PantoneSwatchCombobox';
 import { Select, SelectItem } from '../../components/Select';
-import { Sheet } from '../../components/Sheet';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
+import {
+  formatLibraryActionLabel,
+  formatLibraryListStatus,
+  LibraryCardTitle,
+  LibraryDrawerShell,
+} from '../library/LibraryDrawerShell';
 import { LibrarySearchToolbar } from '../library/LibrarySearchToolbar';
 import { LibraryWhereUsedPanel } from '../library/LibraryWhereUsedPanel';
 import { useLibraryListLoader } from '../library/useLibraryListLoader';
@@ -89,25 +94,6 @@ export function isTypingMaterialSearchOnly(
   if (!prev) return false;
   if (prev.search === next.search || next.search === '') return false;
   return prev.kind === next.kind && prev.showArchived === next.showArchived;
-}
-
-const LIBRARY_KIND_NOUNS: Record<LibraryPickerKind, { singular: string; plural: string }> = {
-  fabric: { singular: 'fabric', plural: 'fabrics' },
-  trim: { singular: 'trim', plural: 'trims' },
-  colorway: { singular: 'colour', plural: 'colours' },
-};
-
-export function formatLibraryActionLabel(action: string, code: string, name?: string | null): string {
-  const detail = [code.trim(), (name ?? '').trim()].filter(Boolean).join(' ');
-  return detail ? `${action}: ${detail}` : action;
-}
-
-export function formatLibraryListStatus(kind: LibraryPickerKind, count: number, search: string): string {
-  const { singular, plural } = LIBRARY_KIND_NOUNS[kind];
-  if (count === 0) {
-    return search.trim().length > 0 ? `No ${plural} match your search` : `No ${plural} in your brand library yet.`;
-  }
-  return `Showing ${count} ${count === 1 ? singular : plural}`;
 }
 
 function emptyMaterialDraft(kind: 'fabric' | 'trim'): MaterialFormDraft {
@@ -261,6 +247,7 @@ type MaterialLibraryItemActionsProps = {
   isArchived: boolean;
   isReadOnly: boolean;
   editTestId?: string;
+  editFocusKey: string;
   onLink: () => void;
   onCopy: () => void;
   onEdit: () => void;
@@ -281,6 +268,7 @@ function MaterialLibraryItemActions({
   isArchived,
   isReadOnly,
   editTestId,
+  editFocusKey,
   onLink,
   onCopy,
   onEdit,
@@ -320,6 +308,7 @@ function MaterialLibraryItemActions({
             variant="quiet"
             aria-label={formatLibraryActionLabel('Edit & sync', code, name)}
             data-testid={editTestId}
+            data-library-focus-key={editFocusKey}
             onPress={onEdit}
           >
             <Pencil aria-hidden className="size-4" />
@@ -328,7 +317,7 @@ function MaterialLibraryItemActions({
           <Button
             size="small"
             variant="quiet"
-            aria-label={isArchived ? `Restore ${code}` : `Archive ${code}`}
+            aria-label={formatLibraryActionLabel(isArchived ? 'Restore' : 'Archive', code, name)}
             onPress={onToggleArchive}
           >
             {isArchived ? (
@@ -366,6 +355,7 @@ export function MaterialLibraryDrawer({
   const [isCreating, setIsCreating] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState<LibraryMaterialRecord | null>(null);
   const [editingColorway, setEditingColorway] = useState<LibraryColorwayRecord | null>(null);
+  const [returnFocusKey, setReturnFocusKey] = useState<string | null>(null);
   const [materialDraft, setMaterialDraft] = useState<MaterialFormDraft>(() =>
     emptyMaterialDraft(kind === 'trim' ? 'trim' : 'fabric'),
   );
@@ -452,6 +442,7 @@ export function MaterialLibraryDrawer({
     setIsCreating(false);
     setEditingMaterial(null);
     setEditingColorway(null);
+    setReturnFocusKey(null);
     setWhereUsed([]);
     setStatusMessage(null);
   }, [isOpen, kind]);
@@ -509,6 +500,7 @@ export function MaterialLibraryDrawer({
     setError(null);
     setStatusMessage(null);
     setIsCreating(false);
+    setReturnFocusKey(target.item.id);
     if (target.itemType === 'material') {
       setEditingColorway(null);
       setEditingMaterial(target.item);
@@ -584,376 +576,283 @@ export function MaterialLibraryDrawer({
     }
   };
 
+  const editorTitle = editingMaterial
+    ? `Edit ${editingMaterial.materialCode} (v${editingMaterial.version})`
+    : editingColorway
+      ? `Edit ${editingColorway.code} (v${editingColorway.version})`
+      : `New brand library ${kind}`;
+
   return (
-    <Sheet
+    <LibraryDrawerShell
       title={title}
-      width="wide"
+      description="Reuse approved specs across your brand’s styles. Linked items stay connected so future updates can push to draft tech packs without altering submitted snapshots."
       isOpen={isOpen}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      onClose={onClose}
+      drawerTestId="material-library-drawer"
+      editorTestId="library-item-editor"
+      listStatusTestId="library-list-status"
+      listStatus={listStatus}
+      isFormOpen={isFormOpen}
+      editorTitle={editorTitle}
+      returnFocusKey={returnFocusKey}
+      resetKey={kind}
+      onBackToList={() => {
+        setIsCreating(false);
+        setEditingMaterial(null);
+        setEditingColorway(null);
+        setWhereUsed([]);
       }}
-    >
-      {() => (
-        <div className="flex flex-col gap-5" data-testid="material-library-drawer">
-          <p className="text-label text-muted">
-            Reuse approved specs across your brand’s styles. Linked items stay connected so future updates can push to
-            draft tech packs without altering submitted snapshots.
-          </p>
-
-          <StatusMessage
-            message={error ?? statusMessage}
-            tone={error ? 'error' : 'info'}
-            className={
-              error
-                ? 'rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger'
-                : 'rounded-card border border-accent/30 bg-wash p-3 text-compact text-text'
-            }
-          />
-
-          <StatusMessage
-            visuallyHidden
-            tone="info"
-            message={isFormOpen ? null : listStatus.message}
-            messageKey={listStatus.key}
-            testId="library-list-status"
-          />
-
-          {/* Create or Edit Form */}
-          {isFormOpen ? (
-            <div
-              className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4"
-              data-testid="library-item-editor"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-body font-bold">
-                  {editingMaterial
-                    ? `Edit ${editingMaterial.materialCode} (v${editingMaterial.version})`
-                    : editingColorway
-                      ? `Edit ${editingColorway.code} (v${editingColorway.version})`
-                      : `New brand library ${kind}`}
-                </h3>
-                <Button
-                  size="small"
-                  variant="quiet"
-                  onPress={() => {
-                    setIsCreating(false);
-                    setEditingMaterial(null);
-                    setEditingColorway(null);
-                    setWhereUsed([]);
-                  }}
-                >
-                  Back to list
-                </Button>
-              </div>
-
-              {kind === 'colorway' ? (
-                <div className="grid gap-3 sm:grid-cols-2">
+      banners={
+        <StatusMessage
+          message={error ?? statusMessage}
+          tone={error ? 'error' : 'info'}
+          className={
+            error
+              ? 'rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger'
+              : 'rounded-card border border-accent/30 bg-wash p-3 text-compact text-text'
+          }
+        />
+      }
+      editorContent={
+        <>
+          {kind === 'colorway' ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField
+                label="Colour code"
+                value={colorwayDraft.code}
+                onChange={(code) => setColorwayDraft((d) => ({ ...d, code }))}
+              />
+              <TextField
+                label="Colour name"
+                value={colorwayDraft.name}
+                placeholder="e.g. Obsidian Black"
+                onChange={(name) => setColorwayDraft((d) => ({ ...d, name }))}
+              />
+              <PantoneSwatchCombobox
+                label="Pantone / colour reference"
+                value={colorwayDraft.pantoneRef}
+                selectedSystem={colorwayDraft.colorStandardSystem}
+                placeholder="e.g. 19-4006 TCX"
+                isReadOnly={isReadOnly}
+                inputTestId="library-pantone-combobox"
+                onChange={(pantoneRef) =>
+                  setColorwayDraft((d) => ({
+                    ...d,
+                    pantoneRef,
+                    colorStandardSystem: inferColorStandardSystem(pantoneRef) ?? d.colorStandardSystem,
+                  }))
+                }
+                onSelectSwatch={(swatch) =>
+                  setColorwayDraft((d) => ({
+                    ...d,
+                    pantoneRef: swatch.code,
+                    colorStandardSystem: swatch.system,
+                    hexPreview: swatch.hex ?? d.hexPreview,
+                    name: d.name.trim() ? d.name : swatch.name,
+                  }))
+                }
+              />
+              <Select
+                label="Colour standard system"
+                value={colorwayDraft.colorStandardSystem ?? 'auto'}
+                isDisabled={isReadOnly}
+                onChange={(value) => {
+                  const chosen = String(value ?? 'auto');
+                  setColorwayDraft((d) => ({
+                    ...d,
+                    colorStandardSystem: chosen === 'auto' ? undefined : (chosen as ColorStandardSystem),
+                  }));
+                }}
+              >
+                <SelectItem id="auto">Auto-detect / custom</SelectItem>
+                {Object.entries(COLOR_STANDARD_SYSTEM_LABELS).map(([id, label]) => (
+                  <SelectItem key={id} id={id}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </Select>
+              <div className="flex items-end gap-2">
+                <div className="min-w-0 flex-1">
                   <TextField
-                    label="Colour code"
-                    value={colorwayDraft.code}
-                    onChange={(code) => setColorwayDraft((d) => ({ ...d, code }))}
-                  />
-                  <TextField
-                    label="Colour name"
-                    value={colorwayDraft.name}
-                    placeholder="e.g. Obsidian Black"
-                    onChange={(name) => setColorwayDraft((d) => ({ ...d, name }))}
-                  />
-                  <PantoneSwatchCombobox
-                    label="Pantone / colour reference"
-                    value={colorwayDraft.pantoneRef}
-                    selectedSystem={colorwayDraft.colorStandardSystem}
-                    placeholder="e.g. 19-4006 TCX"
+                    label="Screen preview hex (optional)"
+                    value={colorwayDraft.hexPreview}
+                    placeholder="#1E1D1B"
                     isReadOnly={isReadOnly}
-                    inputTestId="library-pantone-combobox"
-                    onChange={(pantoneRef) =>
-                      setColorwayDraft((d) => ({
-                        ...d,
-                        pantoneRef,
-                        colorStandardSystem: inferColorStandardSystem(pantoneRef) ?? d.colorStandardSystem,
-                      }))
-                    }
-                    onSelectSwatch={(swatch) =>
-                      setColorwayDraft((d) => ({
-                        ...d,
-                        pantoneRef: swatch.code,
-                        colorStandardSystem: swatch.system,
-                        hexPreview: swatch.hex ?? d.hexPreview,
-                        name: d.name.trim() ? d.name : swatch.name,
-                      }))
-                    }
+                    onChange={(hexPreview) => setColorwayDraft((d) => ({ ...d, hexPreview }))}
                   />
-                  <Select
-                    label="Colour standard system"
-                    value={colorwayDraft.colorStandardSystem ?? 'auto'}
-                    isDisabled={isReadOnly}
-                    onChange={(value) => {
-                      const chosen = String(value ?? 'auto');
-                      setColorwayDraft((d) => ({
-                        ...d,
-                        colorStandardSystem: chosen === 'auto' ? undefined : (chosen as ColorStandardSystem),
-                      }));
-                    }}
-                  >
-                    <SelectItem id="auto">Auto-detect / custom</SelectItem>
-                    {Object.entries(COLOR_STANDARD_SYSTEM_LABELS).map(([id, label]) => (
-                      <SelectItem key={id} id={id}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </Select>
-                  <div className="flex items-end gap-2">
-                    <div className="min-w-0 flex-1">
-                      <TextField
-                        label="Screen preview hex (optional)"
-                        value={colorwayDraft.hexPreview}
-                        placeholder="#1E1D1B"
-                        isReadOnly={isReadOnly}
-                        onChange={(hexPreview) => setColorwayDraft((d) => ({ ...d, hexPreview }))}
-                      />
-                    </div>
-                    <span
-                      aria-hidden
-                      className="mb-0.5 size-12 shrink-0 rounded-button border border-line bg-wash"
-                      style={
-                        /^#[0-9A-Fa-f]{6}$/.test(colorwayDraft.hexPreview.trim())
-                          ? { backgroundColor: colorwayDraft.hexPreview.trim() }
-                          : undefined
-                      }
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <p className="flex items-start gap-2 text-compact text-muted">
-                      <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
-                      <span>{PHYSICAL_LAB_DIP_DISCLAIMER}</span>
-                    </p>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <TextField
-                      label="Notes"
-                      value={colorwayDraft.notes}
-                      onChange={(notes) => setColorwayDraft((d) => ({ ...d, notes }))}
-                    />
-                  </div>
                 </div>
-              ) : (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <TextField
-                    label={kind === 'trim' ? 'Trim code' : 'Material code'}
-                    value={materialDraft.materialCode}
-                    onChange={(materialCode) => setMaterialDraft((d) => ({ ...d, materialCode }))}
-                  />
-                  <TextField
-                    label={kind === 'trim' ? 'Trim name' : 'Fabric name'}
-                    value={materialDraft.materialName}
-                    placeholder={
-                      kind === 'trim' ? 'e.g. YKK #5 AquaGuard Zipper' : 'e.g. 420 GSM Heavyweight French Terry'
-                    }
-                    onChange={(materialName) => setMaterialDraft((d) => ({ ...d, materialName }))}
-                  />
-                  <TextField
-                    label="Composition / material"
-                    value={materialDraft.composition}
-                    placeholder={kind === 'trim' ? 'e.g. Matte black alloy' : 'e.g. 100% Organic Cotton'}
-                    onChange={(composition) => setMaterialDraft((d) => ({ ...d, composition }))}
-                  />
-                  {kind === 'fabric' && (
-                    <TextField
-                      label="Weight (GSM)"
-                      value={materialDraft.weightGsm}
-                      inputMode="decimal"
-                      placeholder="e.g. 420"
-                      onChange={(weightGsm) => setMaterialDraft((d) => ({ ...d, weightGsm }))}
-                    />
-                  )}
-                  <TextField
-                    label="Supplier / mill"
-                    value={materialDraft.supplierRef}
-                    placeholder="e.g. YKK Japan / Mill A"
-                    onChange={(supplierRef) => setMaterialDraft((d) => ({ ...d, supplierRef }))}
-                  />
-                  <TextField
-                    label="Supplier code"
-                    value={materialDraft.supplierMaterialCode}
-                    placeholder="e.g. YKK-5VG-BLK"
-                    onChange={(supplierMaterialCode) => setMaterialDraft((d) => ({ ...d, supplierMaterialCode }))}
-                  />
-                  <TextField
-                    label="Finish / treatment"
-                    value={materialDraft.finishTreatment}
-                    onChange={(finishTreatment) => setMaterialDraft((d) => ({ ...d, finishTreatment }))}
-                  />
-                  <TextField
-                    label="Shrinkage note"
-                    value={materialDraft.shrinkageNote}
-                    placeholder="e.g. ±3% warp/weft"
-                    onChange={(shrinkageNote) => setMaterialDraft((d) => ({ ...d, shrinkageNote }))}
-                  />
-                  <div className="sm:col-span-2">
-                    <TextField
-                      label="Notes"
-                      value={materialDraft.notes}
-                      onChange={(notes) => setMaterialDraft((d) => ({ ...d, notes }))}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button
-                  variant="primary"
-                  isDisabled={saving}
-                  data-testid="btn-save-library-form"
-                  onPress={() => void handleSaveForm()}
-                >
-                  {saving ? 'Saving…' : editingMaterial || editingColorway ? 'Save new version' : 'Save to library'}
-                </Button>
-              </div>
-
-              {/* Where-used summary & propagation confirmation */}
-              {(editingMaterial || editingColorway) && (
-                <LibraryWhereUsedPanel
-                  whereUsed={whereUsed}
-                  propagating={propagating}
-                  itemLabelPrefix="Item"
-                  panelTestId="library-where-used-panel"
-                  propagateButtonTestId="btn-propagate-library-item"
-                  onPropagate={() => {
-                    if (editingMaterial) {
-                      void handlePropagate(editingMaterial.id, 'material');
-                    } else if (editingColorway) {
-                      void handlePropagate(editingColorway.id, 'colorway');
-                    }
-                  }}
+                <span
+                  aria-hidden
+                  className="mb-0.5 size-12 shrink-0 rounded-button border border-line bg-wash"
+                  style={
+                    /^#[0-9A-Fa-f]{6}$/.test(colorwayDraft.hexPreview.trim())
+                      ? { backgroundColor: colorwayDraft.hexPreview.trim() }
+                      : undefined
+                  }
                 />
-              )}
+              </div>
+              <div className="sm:col-span-2">
+                <p className="flex items-start gap-2 text-compact text-muted">
+                  <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
+                  <span>{PHYSICAL_LAB_DIP_DISCLAIMER}</span>
+                </p>
+              </div>
+              <div className="sm:col-span-2">
+                <TextField
+                  label="Notes"
+                  value={colorwayDraft.notes}
+                  onChange={(notes) => setColorwayDraft((d) => ({ ...d, notes }))}
+                />
+              </div>
             </div>
           ) : (
-            <>
-              {/* Search & Controls */}
-              <LibrarySearchToolbar
-                search={search}
-                onSearchChange={setSearch}
-                searchLabel={`Search brand ${kind} library`}
-                searchPlaceholder={`Search ${kind}s by code, name, or supplier…`}
-                searchInputTestId="library-search-input"
-                showArchived={showArchived}
-                onToggleShowArchived={() => setShowArchived((v) => !v)}
-                isReadOnly={isReadOnly}
-                createButtonLabel={`New library ${kind}`}
-                createButtonTestId="btn-new-library-item"
-                onCreate={() => {
-                  setError(null);
-                  setStatusMessage(null);
-                  if (kind === 'colorway') {
-                    setColorwayDraft(emptyColorwayDraft());
-                  } else {
-                    setMaterialDraft(emptyMaterialDraft(kind));
-                  }
-                  setIsCreating(true);
-                }}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField
+                label={kind === 'trim' ? 'Trim code' : 'Material code'}
+                value={materialDraft.materialCode}
+                onChange={(materialCode) => setMaterialDraft((d) => ({ ...d, materialCode }))}
               />
+              <TextField
+                label={kind === 'trim' ? 'Trim name' : 'Fabric name'}
+                value={materialDraft.materialName}
+                placeholder={kind === 'trim' ? 'e.g. YKK #5 AquaGuard Zipper' : 'e.g. 420 GSM Heavyweight French Terry'}
+                onChange={(materialName) => setMaterialDraft((d) => ({ ...d, materialName }))}
+              />
+              <TextField
+                label="Composition / material"
+                value={materialDraft.composition}
+                placeholder={kind === 'trim' ? 'e.g. Matte black alloy' : 'e.g. 100% Organic Cotton'}
+                onChange={(composition) => setMaterialDraft((d) => ({ ...d, composition }))}
+              />
+              {kind === 'fabric' && (
+                <TextField
+                  label="Weight (GSM)"
+                  value={materialDraft.weightGsm}
+                  inputMode="decimal"
+                  placeholder="e.g. 420"
+                  onChange={(weightGsm) => setMaterialDraft((d) => ({ ...d, weightGsm }))}
+                />
+              )}
+              <TextField
+                label="Supplier / mill"
+                value={materialDraft.supplierRef}
+                placeholder="e.g. YKK Japan / Mill A"
+                onChange={(supplierRef) => setMaterialDraft((d) => ({ ...d, supplierRef }))}
+              />
+              <TextField
+                label="Supplier code"
+                value={materialDraft.supplierMaterialCode}
+                placeholder="e.g. YKK-5VG-BLK"
+                onChange={(supplierMaterialCode) => setMaterialDraft((d) => ({ ...d, supplierMaterialCode }))}
+              />
+              <TextField
+                label="Finish / treatment"
+                value={materialDraft.finishTreatment}
+                onChange={(finishTreatment) => setMaterialDraft((d) => ({ ...d, finishTreatment }))}
+              />
+              <TextField
+                label="Shrinkage note"
+                value={materialDraft.shrinkageNote}
+                placeholder="e.g. ±3% warp/weft"
+                onChange={(shrinkageNote) => setMaterialDraft((d) => ({ ...d, shrinkageNote }))}
+              />
+              <div className="sm:col-span-2">
+                <TextField
+                  label="Notes"
+                  value={materialDraft.notes}
+                  onChange={(notes) => setMaterialDraft((d) => ({ ...d, notes }))}
+                />
+              </div>
+            </div>
+          )}
 
-              {/* Item List */}
-              {loading ? (
-                <p className="text-label text-muted">Loading brand library…</p>
-              ) : kind === 'colorway' ? (
-                colorways.length === 0 ? (
-                  <div className="rounded-card bg-surface p-5 text-label text-muted">
-                    <p className="font-semibold text-text">No colours in your brand library yet.</p>
-                    <p className="mt-1">
-                      Create one here or click “Save to library” inside any colour sheet to reuse it across styles.
-                    </p>
-                  </div>
-                ) : (
-                  <ul className="flex flex-col gap-3">
-                    {colorways.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
-                        data-testid={`library-colorway-${item.code}`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-3">
-                            <span
-                              aria-hidden
-                              className="mt-0.5 size-8 shrink-0 rounded-chip border border-line bg-wash"
-                              style={item.hexPreview ? { backgroundColor: item.hexPreview } : undefined}
-                            />
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-mono text-meta font-semibold">{item.code}</span>
-                                <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
-                                  v{item.version}
-                                </span>
-                                {item.isArchived && (
-                                  <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">
-                                    Archived
-                                  </span>
-                                )}
-                              </div>
-                              <p className="font-semibold text-body">{item.name}</p>
-                              <p className="text-compact text-muted">
-                                {item.pantoneOrColorRef || 'No colour reference'} · Used in {item.whereUsedCount}{' '}
-                                {item.whereUsedCount === 1 ? 'style' : 'styles'} ({item.linkedDraftCount} draft)
-                              </p>
-                            </div>
-                          </div>
-                        </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="primary"
+              isDisabled={saving}
+              data-testid="btn-save-library-form"
+              onPress={() => void handleSaveForm()}
+            >
+              {saving ? 'Saving…' : editingMaterial || editingColorway ? 'Save new version' : 'Save to library'}
+            </Button>
+          </div>
 
-                        <MaterialLibraryItemActions
-                          code={item.code}
-                          name={item.name}
-                          isArchived={item.isArchived}
-                          isReadOnly={isReadOnly}
-                          onLink={() => handleInsertColorway(item, 'linked')}
-                          onCopy={() => handleInsertColorway(item, 'detached')}
-                          onEdit={() => void openEditItem({ itemType: 'colorway', item })}
-                          onToggleArchive={() => void handleArchiveItem({ itemType: 'colorway', item })}
+          {/* Where-used summary & propagation confirmation */}
+          {(editingMaterial || editingColorway) && (
+            <LibraryWhereUsedPanel
+              whereUsed={whereUsed}
+              propagating={propagating}
+              itemLabelPrefix="Item"
+              panelTestId="library-where-used-panel"
+              propagateButtonTestId="btn-propagate-library-item"
+              onPropagate={() => {
+                if (editingMaterial) {
+                  void handlePropagate(editingMaterial.id, 'material');
+                } else if (editingColorway) {
+                  void handlePropagate(editingColorway.id, 'colorway');
+                }
+              }}
+            />
+          )}
+        </>
+      }
+      listContent={
+        <>
+          {/* Search & Controls */}
+          <LibrarySearchToolbar
+            search={search}
+            onSearchChange={setSearch}
+            searchLabel={`Search brand ${kind} library`}
+            searchPlaceholder={`Search ${kind}s by code, name, or supplier…`}
+            searchInputTestId="library-search-input"
+            showArchived={showArchived}
+            onToggleShowArchived={() => setShowArchived((v) => !v)}
+            isReadOnly={isReadOnly}
+            createButtonLabel={`New library ${kind}`}
+            createButtonTestId="btn-new-library-item"
+            createButtonFocusKey="new"
+            onCreate={() => {
+              setError(null);
+              setStatusMessage(null);
+              setReturnFocusKey('new');
+              if (kind === 'colorway') {
+                setColorwayDraft(emptyColorwayDraft());
+              } else {
+                setMaterialDraft(emptyMaterialDraft(kind));
+              }
+              setIsCreating(true);
+            }}
+          />
+
+          {/* Item List */}
+          {loading ? (
+            <p className="text-label text-muted">Loading brand library…</p>
+          ) : kind === 'colorway' ? (
+            colorways.length === 0 ? (
+              <div className="rounded-card bg-surface p-5 text-label text-muted">
+                <p className="font-semibold text-text">No colours in your brand library yet.</p>
+                <p className="mt-1">
+                  Create one here or click “Save to library” inside any colour sheet to reuse it across styles.
+                </p>
+              </div>
+            ) : (
+              <ul className="flex flex-col gap-3">
+                {colorways.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
+                    data-testid={`library-colorway-${item.code}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <span
+                          aria-hidden
+                          className="mt-0.5 size-8 shrink-0 rounded-chip border border-line bg-wash"
+                          style={item.hexPreview ? { backgroundColor: item.hexPreview } : undefined}
                         />
-                      </li>
-                    ))}
-                  </ul>
-                )
-              ) : materials.length === 0 ? (
-                <div className="rounded-card bg-surface p-5 text-label text-muted">
-                  <p className="font-semibold text-text">
-                    No {kind === 'trim' ? 'trims' : 'fabrics'} in your brand library yet.
-                  </p>
-                  <p className="mt-1">
-                    Click “New library {kind}” above or open any {kind} in a tech pack and choose “Save to library”.
-                  </p>
-                </div>
-              ) : (
-                <ul className="flex flex-col gap-3">
-                  {materials.map((item) => {
-                    const kindBadge =
-                      item.materialClass === 'trim'
-                        ? TRIM_SUBTYPE_LABELS[item.spec.trimSpecs?.subtype ?? 'hardware_other']
-                        : GARMENT_LAYER_LABELS[item.spec.garmentLayer ?? 'outer_shell'];
-                    const specSummary = [
-                      item.spec.compositionSummary.value,
-                      item.spec.weightSpec.value !== null
-                        ? `${item.spec.weightSpec.value} ${item.spec.weightUnit}`
-                        : null,
-                      item.spec.supplierRef,
-                      item.spec.supplierMaterialCode,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-
-                    return (
-                      <li
-                        key={item.id}
-                        className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
-                        data-testid={`library-material-${item.materialCode}`}
-                      >
-                        <div className="flex flex-col gap-1">
+                        <div>
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
-                              {kindBadge}
-                            </span>
-                            <span className="font-mono text-meta text-muted">{item.materialCode}</span>
+                            <span className="font-mono text-meta font-semibold">{item.code}</span>
                             <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
                               v{item.version}
                             </span>
@@ -961,35 +860,102 @@ export function MaterialLibraryDrawer({
                               <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
                             )}
                           </div>
-                          <p className="font-semibold text-body">{item.materialName}</p>
-                          {specSummary && <p className="text-compact text-muted">{specSummary}</p>}
-                          <p className="text-meta text-muted">
-                            <BookMarked aria-hidden className="mr-1 inline size-3.5" />
-                            Used in {item.whereUsedCount} {item.whereUsedCount === 1 ? 'style' : 'styles'} (
-                            {item.linkedDraftCount} draft)
+                          <LibraryCardTitle className="font-semibold text-body">{item.name}</LibraryCardTitle>
+                          <p className="text-compact text-muted">
+                            {item.pantoneOrColorRef || 'No colour reference'} · Used in {item.whereUsedCount}{' '}
+                            {item.whereUsedCount === 1 ? 'style' : 'styles'} ({item.linkedDraftCount} draft)
                           </p>
                         </div>
+                      </div>
+                    </div>
 
-                        <MaterialLibraryItemActions
-                          code={item.materialCode}
-                          name={item.materialName}
-                          isArchived={item.isArchived}
-                          isReadOnly={isReadOnly}
-                          editTestId={`btn-edit-library-${item.materialCode}`}
-                          onLink={() => handleInsertMaterial(item, 'linked')}
-                          onCopy={() => handleInsertMaterial(item, 'detached')}
-                          onEdit={() => void openEditItem({ itemType: 'material', item })}
-                          onToggleArchive={() => void handleArchiveItem({ itemType: 'material', item })}
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </>
+                    <MaterialLibraryItemActions
+                      code={item.code}
+                      name={item.name}
+                      isArchived={item.isArchived}
+                      isReadOnly={isReadOnly}
+                      editFocusKey={item.id}
+                      onLink={() => handleInsertColorway(item, 'linked')}
+                      onCopy={() => handleInsertColorway(item, 'detached')}
+                      onEdit={() => void openEditItem({ itemType: 'colorway', item })}
+                      onToggleArchive={() => void handleArchiveItem({ itemType: 'colorway', item })}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : materials.length === 0 ? (
+            <div className="rounded-card bg-surface p-5 text-label text-muted">
+              <p className="font-semibold text-text">
+                No {kind === 'trim' ? 'trims' : 'fabrics'} in your brand library yet.
+              </p>
+              <p className="mt-1">
+                Click “New library {kind}” above or open any {kind} in a tech pack and choose “Save to library”.
+              </p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {materials.map((item) => {
+                const kindBadge =
+                  item.materialClass === 'trim'
+                    ? TRIM_SUBTYPE_LABELS[item.spec.trimSpecs?.subtype ?? 'hardware_other']
+                    : GARMENT_LAYER_LABELS[item.spec.garmentLayer ?? 'outer_shell'];
+                const specSummary = [
+                  item.spec.compositionSummary.value,
+                  item.spec.weightSpec.value !== null ? `${item.spec.weightSpec.value} ${item.spec.weightUnit}` : null,
+                  item.spec.supplierRef,
+                  item.spec.supplierMaterialCode,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+
+                return (
+                  <li
+                    key={item.id}
+                    className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
+                    data-testid={`library-material-${item.materialCode}`}
+                  >
+                    <div className="flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-chip bg-wash px-2 py-0.5 text-micro font-semibold text-muted">
+                          {kindBadge}
+                        </span>
+                        <span className="font-mono text-meta text-muted">{item.materialCode}</span>
+                        <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
+                          v{item.version}
+                        </span>
+                        {item.isArchived && (
+                          <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
+                        )}
+                      </div>
+                      <LibraryCardTitle className="font-semibold text-body">{item.materialName}</LibraryCardTitle>
+                      {specSummary && <p className="text-compact text-muted">{specSummary}</p>}
+                      <p className="text-meta text-muted">
+                        <BookMarked aria-hidden className="mr-1 inline size-3.5" />
+                        Used in {item.whereUsedCount} {item.whereUsedCount === 1 ? 'style' : 'styles'} (
+                        {item.linkedDraftCount} draft)
+                      </p>
+                    </div>
+
+                    <MaterialLibraryItemActions
+                      code={item.materialCode}
+                      name={item.materialName}
+                      isArchived={item.isArchived}
+                      isReadOnly={isReadOnly}
+                      editTestId={`btn-edit-library-${item.materialCode}`}
+                      editFocusKey={item.id}
+                      onLink={() => handleInsertMaterial(item, 'linked')}
+                      onCopy={() => handleInsertMaterial(item, 'detached')}
+                      onEdit={() => void openEditItem({ itemType: 'material', item })}
+                      onToggleArchive={() => void handleArchiveItem({ itemType: 'material', item })}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
           )}
-        </div>
-      )}
-    </Sheet>
+        </>
+      }
+    />
   );
 }

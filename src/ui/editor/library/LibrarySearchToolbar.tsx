@@ -13,6 +13,7 @@ type LibrarySearchToolbarProps = {
   isReadOnly: boolean;
   createButtonLabel: string;
   createButtonTestId: string;
+  createButtonFocusKey?: string;
   onCreate: () => void;
 };
 
@@ -27,6 +28,7 @@ export function LibrarySearchToolbar({
   isReadOnly,
   createButtonLabel,
   createButtonTestId,
+  createButtonFocusKey,
   onCreate,
 }: LibrarySearchToolbarProps) {
   return (
@@ -46,7 +48,13 @@ export function LibrarySearchToolbar({
           {showArchived ? 'Hide archived' : 'Show archived'}
         </Button>
         {!isReadOnly && (
-          <Button size="small" variant="primary" data-testid={createButtonTestId} onPress={onCreate}>
+          <Button
+            size="small"
+            variant="primary"
+            data-testid={createButtonTestId}
+            data-library-focus-key={createButtonFocusKey}
+            onPress={onCreate}
+          >
             <Plus aria-hidden className="size-4" />
             {createButtonLabel}
           </Button>

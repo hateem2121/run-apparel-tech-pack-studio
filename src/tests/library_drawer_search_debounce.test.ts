@@ -266,12 +266,12 @@ test('PomLibraryDrawer, MaterialLibraryDrawer, and shared library hooks enforce 
   // Verify form reset effects do not depend on search or showArchived.
   assert.match(
     pomSource,
-    /useEffect\(\(\) => \{\s*if \(!isOpen\) return;\s*setIsCreating\(false\);\s*setEditingPom\(null\);\s*setWhereUsed\(\[\]\);\s*setStatusMessage\(null\);\s*\}, \[isOpen\]\);/,
+    /useEffect\(\(\) => \{\s*if \(!isOpen\) return;\s*setIsCreating\(false\);\s*setEditingPom\(null\);\s*setReturnFocusKey\(null\);\s*setWhereUsed\(\[\]\);\s*setStatusMessage\(null\);\s*\}, \[isOpen\]\);/,
     'PomLibraryDrawer resets form state only when isOpen changes',
   );
   assert.match(
     materialSource,
-    /useEffect\(\(\) => \{\s*if \(!isOpen\) return;\s*lastKindRef\.current = kind;\s*setIsCreating\(false\);\s*setEditingMaterial\(null\);\s*setEditingColorway\(null\);\s*setWhereUsed\(\[\]\);\s*setStatusMessage\(null\);\s*\}, \[isOpen, kind\]\);/,
+    /useEffect\(\(\) => \{\s*if \(!isOpen\) return;\s*lastKindRef\.current = kind;\s*setIsCreating\(false\);\s*setEditingMaterial\(null\);\s*setEditingColorway\(null\);\s*setReturnFocusKey\(null\);\s*setWhereUsed\(\[\]\);\s*setStatusMessage\(null\);\s*\}, \[isOpen, kind\]\);/,
     'MaterialLibraryDrawer resets form state only when isOpen or kind changes',
   );
 });

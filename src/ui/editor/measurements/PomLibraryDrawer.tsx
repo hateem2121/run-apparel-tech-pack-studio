@@ -17,9 +17,14 @@ import { techPackApiClient } from '../../../services/apiClient';
 import { resolveUploadMimeType } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { Select, SelectItem } from '../../components/Select';
-import { Sheet } from '../../components/Sheet';
 import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
+import {
+  formatLibraryActionLabel,
+  formatLibraryListStatus,
+  LibraryCardTitle,
+  LibraryDrawerShell,
+} from '../library/LibraryDrawerShell';
 import { LibrarySearchToolbar } from '../library/LibrarySearchToolbar';
 import { LibraryWhereUsedPanel } from '../library/LibraryWhereUsedPanel';
 import { isAbortError, useLibraryListLoader } from '../library/useLibraryListLoader';
@@ -183,15 +188,6 @@ function formatUsageSummary(item: LibraryPomRecord): string {
   return `Used in ${parts.join(', ')}`;
 }
 
-export function formatPomLibraryListStatus(count: number, search: string): string {
-  if (count === 0) {
-    return search.trim().length > 0
-      ? 'No Points of Measure match your search'
-      : 'No Points of Measure in your brand library yet.';
-  }
-  return `Showing ${count} ${count === 1 ? 'Point of Measure' : 'Points of Measure'}`;
-}
-
 export function PomLibraryDrawer({
   isOpen,
   project,
@@ -211,6 +207,7 @@ export function PomLibraryDrawer({
   // Create / Edit state
   const [isCreating, setIsCreating] = useState(false);
   const [editingPom, setEditingPom] = useState<LibraryPomRecord | null>(null);
+  const [returnFocusKey, setReturnFocusKey] = useState<string | null>(null);
   const [draft, setDraft] = useState<PomFormDraft>(() => emptyPomDraft(project.baseMeasurementUnit));
   const [whereUsed, setWhereUsed] = useState<LibraryWhereUsedEntry[]>([]);
   const [saving, setSaving] = useState(false);
@@ -240,7 +237,7 @@ export function PomLibraryDrawer({
     errorFallbackMessage: 'Could not load brand POM library.',
     fetchItems,
     onLoaded: (res) => setPoms(res.poms),
-    formatSettledStatus: (res) => formatPomLibraryListStatus(res.poms.length, search),
+    formatSettledStatus: (res) => formatLibraryListStatus('pom', res.poms.length, search),
     onError: setError,
   });
 
@@ -268,6 +265,7 @@ export function PomLibraryDrawer({
     if (!isOpen) return;
     setIsCreating(false);
     setEditingPom(null);
+    setReturnFocusKey(null);
     setWhereUsed([]);
     setStatusMessage(null);
   }, [isOpen]);
@@ -306,6 +304,7 @@ export function PomLibraryDrawer({
     setError(null);
     setStatusMessage(null);
     setIsCreating(false);
+    setReturnFocusKey(item.id);
     setEditingPom(item);
     setDraft(draftFromPomRecord(item));
     try {
@@ -383,402 +382,383 @@ export function PomLibraryDrawer({
     }
   };
 
+  const editorTitle = editingPom ? `Edit ${editingPom.pomCode} (v${editingPom.version})` : 'New brand POM';
+
   return (
-    <Sheet
+    <LibraryDrawerShell
       title="Brand POM Library"
-      width="wide"
+      description="Reuse standard Points of Measure, tolerances, grading rules, and How-to-Measure sketches across your brand’s styles. Linked rows stay connected so future updates push to drafts without altering submitted packs."
       isOpen={isOpen}
-      onOpenChange={(open) => {
-        if (!open) onClose();
+      onClose={onClose}
+      drawerTestId="pom-library-drawer"
+      editorTestId="pom-library-editor"
+      listStatusTestId="pom-library-list-status"
+      listStatus={listStatus}
+      isFormOpen={isFormOpen}
+      editorTitle={editorTitle}
+      returnFocusKey={returnFocusKey}
+      onBackToList={() => {
+        setIsCreating(false);
+        setEditingPom(null);
+        setWhereUsed([]);
       }}
-    >
-      {() => (
-        <div className="flex flex-col gap-5" data-testid="pom-library-drawer">
-          <p className="text-label text-muted">
-            Reuse standard Points of Measure, tolerances, grading rules, and How-to-Measure sketches across your brand’s
-            styles. Linked rows stay connected so future updates push to drafts without altering submitted packs.
-          </p>
-
-          <StatusMessage
-            message={error ?? statusMessage}
-            tone={error ? 'error' : 'info'}
-            className={
-              error
-                ? 'rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger'
-                : 'rounded-card border border-accent/30 bg-wash p-3 text-compact text-text'
-            }
-          />
-
-          <StatusMessage
-            visuallyHidden
-            tone="info"
-            message={isFormOpen ? null : listStatus.message}
-            messageKey={listStatus.key}
-            testId="pom-library-list-status"
-          />
-
-          {/* Create or Edit Form */}
-          {isFormOpen ? (
-            <div
-              className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4"
-              data-testid="pom-library-editor"
+      banners={
+        <StatusMessage
+          message={error ?? statusMessage}
+          tone={error ? 'error' : 'info'}
+          className={
+            error
+              ? 'rounded-card border border-danger/40 bg-danger/10 p-3 text-compact text-danger'
+              : 'rounded-card border border-accent/30 bg-wash p-3 text-compact text-text'
+          }
+        />
+      }
+      editorContent={
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField
+              label="POM code"
+              value={draft.pomCode}
+              placeholder="e.g. POM-A01"
+              onChange={(pomCode) => setDraft((d) => ({ ...d, pomCode }))}
+            />
+            <TextField
+              label="Measurement name"
+              value={draft.name}
+              placeholder="e.g. Chest Width (1/2) at 2.5cm Below Armhole"
+              onChange={(name) => setDraft((d) => ({ ...d, name }))}
+            />
+            <div className="sm:col-span-2">
+              <TextField
+                label="How to measure"
+                multiline
+                value={draft.measurementMethod}
+                placeholder="Lay garment flat, measure straight across chest 2.5 cm below armhole seam."
+                onChange={(measurementMethod) => setDraft((d) => ({ ...d, measurementMethod }))}
+              />
+            </div>
+            <Select
+              label="Dimension type"
+              value={draft.dimensionType}
+              onChange={(key) => {
+                if (key !== null) {
+                  setDraft((d) => ({ ...d, dimensionType: String(key) as DimensionType }));
+                }
+              }}
             >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-body font-bold">
-                  {editingPom ? `Edit ${editingPom.pomCode} (v${editingPom.version})` : 'New brand POM'}
-                </h3>
-                <Button
-                  size="small"
-                  variant="quiet"
-                  onPress={() => {
-                    setIsCreating(false);
-                    setEditingPom(null);
-                    setWhereUsed([]);
-                  }}
-                >
-                  Back to list
-                </Button>
+              {(Object.entries(DIMENSION_TYPE_LABELS) as Array<[DimensionType, string]>).map(([val, text]) => (
+                <SelectItem key={val} id={val}>
+                  {text}
+                </SelectItem>
+              ))}
+            </Select>
+            <Select
+              label="Unit"
+              value={draft.unit}
+              onChange={(key) => {
+                if (key !== null) {
+                  setDraft((d) => ({ ...d, unit: String(key) as MeasurementUnit }));
+                }
+              }}
+            >
+              <SelectItem id="cm">Centimetres (cm)</SelectItem>
+              <SelectItem id="mm">Millimetres (mm)</SelectItem>
+              <SelectItem id="in">Inches (in)</SelectItem>
+            </Select>
+            <TextField
+              label={`Tolerance minus (-${draft.unit})`}
+              inputMode="decimal"
+              value={draft.toleranceMinus}
+              placeholder="0.5"
+              onChange={(toleranceMinus) => setDraft((d) => ({ ...d, toleranceMinus }))}
+            />
+            <TextField
+              label={`Tolerance plus (+${draft.unit})`}
+              inputMode="decimal"
+              value={draft.tolerancePlus}
+              placeholder="0.5"
+              onChange={(tolerancePlus) => setDraft((d) => ({ ...d, tolerancePlus }))}
+            />
+            <Select
+              label="Default grading rule"
+              value={draft.gradingMethod}
+              onChange={(key) => {
+                if (key !== null) {
+                  setDraft((d) => ({ ...d, gradingMethod: String(key) as GradingMethod }));
+                }
+              }}
+            >
+              {(Object.entries(GRADING_METHOD_LABELS) as Array<[GradingMethod, string]>).map(([val, text]) => (
+                <SelectItem key={val} id={val}>
+                  {text}
+                </SelectItem>
+              ))}
+            </Select>
+            {draft.gradingMethod !== 'manual' && draft.gradingMethod !== 'not_applicable' && (
+              <TextField
+                label={`Step increment (${draft.unit}/size)`}
+                inputMode="decimal"
+                value={draft.stepIncrement}
+                placeholder="e.g. 2.0"
+                onChange={(stepIncrement) => setDraft((d) => ({ ...d, stepIncrement }))}
+              />
+            )}
+            {draft.gradingMethod === 'formula' && (
+              <div className="sm:col-span-2">
+                <TextField
+                  label={`Grading formula (${draft.unit})`}
+                  value={draft.gradingFormula}
+                  placeholder="BASE + INDEX * STEP"
+                  onChange={(gradingFormula) =>
+                    setDraft((d) => ({ ...d, gradingFormula: gradingFormula.slice(0, MEASUREMENT_FORMULA_LIMIT) }))
+                  }
+                />
               </div>
+            )}
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <TextField
-                  label="POM code"
-                  value={draft.pomCode}
-                  placeholder="e.g. POM-A01"
-                  onChange={(pomCode) => setDraft((d) => ({ ...d, pomCode }))}
-                />
-                <TextField
-                  label="Measurement name"
-                  value={draft.name}
-                  placeholder="e.g. Chest Width (1/2) at 2.5cm Below Armhole"
-                  onChange={(name) => setDraft((d) => ({ ...d, name }))}
-                />
-                <div className="sm:col-span-2">
-                  <TextField
-                    label="How to measure"
-                    multiline
-                    value={draft.measurementMethod}
-                    placeholder="Lay garment flat, measure straight across chest 2.5 cm below armhole seam."
-                    onChange={(measurementMethod) => setDraft((d) => ({ ...d, measurementMethod }))}
-                  />
+            {/* Brand-scoped HTM sketch upload */}
+            <div className="flex flex-col gap-2 rounded-card border border-line bg-wash p-3 sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="m-0 text-label font-semibold text-text">How-to-Measure (HTM) sketch</p>
+                  <p className="m-0 text-meta text-muted">
+                    Stored at the brand level so deleting any style never breaks shared sketches.
+                  </p>
                 </div>
-                <Select
-                  label="Dimension type"
-                  value={draft.dimensionType}
-                  onChange={(key) => {
-                    if (key !== null) {
-                      setDraft((d) => ({ ...d, dimensionType: String(key) as DimensionType }));
-                    }
+                <input
+                  ref={htmInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  className="hidden"
+                  data-testid="pom-htm-file-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    void handleUploadHtmSketch(file);
                   }}
-                >
-                  {(Object.entries(DIMENSION_TYPE_LABELS) as Array<[DimensionType, string]>).map(([val, text]) => (
-                    <SelectItem key={val} id={val}>
-                      {text}
-                    </SelectItem>
-                  ))}
-                </Select>
-                <Select
-                  label="Unit"
-                  value={draft.unit}
-                  onChange={(key) => {
-                    if (key !== null) {
-                      setDraft((d) => ({ ...d, unit: String(key) as MeasurementUnit }));
-                    }
-                  }}
-                >
-                  <SelectItem id="cm">Centimetres (cm)</SelectItem>
-                  <SelectItem id="mm">Millimetres (mm)</SelectItem>
-                  <SelectItem id="in">Inches (in)</SelectItem>
-                </Select>
-                <TextField
-                  label={`Tolerance minus (-${draft.unit})`}
-                  inputMode="decimal"
-                  value={draft.toleranceMinus}
-                  placeholder="0.5"
-                  onChange={(toleranceMinus) => setDraft((d) => ({ ...d, toleranceMinus }))}
                 />
-                <TextField
-                  label={`Tolerance plus (+${draft.unit})`}
-                  inputMode="decimal"
-                  value={draft.tolerancePlus}
-                  placeholder="0.5"
-                  onChange={(tolerancePlus) => setDraft((d) => ({ ...d, tolerancePlus }))}
-                />
-                <Select
-                  label="Default grading rule"
-                  value={draft.gradingMethod}
-                  onChange={(key) => {
-                    if (key !== null) {
-                      setDraft((d) => ({ ...d, gradingMethod: String(key) as GradingMethod }));
-                    }
-                  }}
-                >
-                  {(Object.entries(GRADING_METHOD_LABELS) as Array<[GradingMethod, string]>).map(([val, text]) => (
-                    <SelectItem key={val} id={val}>
-                      {text}
-                    </SelectItem>
-                  ))}
-                </Select>
-                {draft.gradingMethod !== 'manual' && draft.gradingMethod !== 'not_applicable' && (
-                  <TextField
-                    label={`Step increment (${draft.unit}/size)`}
-                    inputMode="decimal"
-                    value={draft.stepIncrement}
-                    placeholder="e.g. 2.0"
-                    onChange={(stepIncrement) => setDraft((d) => ({ ...d, stepIncrement }))}
-                  />
-                )}
-                {draft.gradingMethod === 'formula' && (
-                  <div className="sm:col-span-2">
-                    <TextField
-                      label={`Grading formula (${draft.unit})`}
-                      value={draft.gradingFormula}
-                      placeholder="BASE + INDEX * STEP"
-                      onChange={(gradingFormula) =>
-                        setDraft((d) => ({ ...d, gradingFormula: gradingFormula.slice(0, MEASUREMENT_FORMULA_LIMIT) }))
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    isDisabled={uploadingHtm}
+                    onPress={() => htmInputRef.current?.click()}
+                  >
+                    <ImagePlus aria-hidden className="size-4" />
+                    {uploadingHtm ? 'Uploading…' : draft.htmLibraryAssetId ? 'Replace HTM sketch' : 'Upload HTM sketch'}
+                  </Button>
+                  {draft.htmLibraryAssetId && (
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      className="text-danger"
+                      aria-label={
+                        draft.htmAssetFileName.trim()
+                          ? `Remove HTM sketch: ${draft.htmAssetFileName.trim()}`
+                          : 'Remove HTM sketch'
                       }
-                    />
+                      onPress={() => setDraft((d) => ({ ...d, htmLibraryAssetId: '', htmAssetFileName: '' }))}
+                    >
+                      <Trash2 aria-hidden className="size-4" />
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {draft.htmLibraryAssetId && (
+                <div className="flex items-center gap-3 rounded-button border border-line bg-surface p-2">
+                  <img
+                    src={techPackApiClient.getLibraryAssetDownloadUrl(draft.htmLibraryAssetId)}
+                    alt={`HTM sketch preview for ${draft.name || draft.pomCode}`}
+                    className="size-16 shrink-0 rounded border border-line bg-raised object-contain p-1"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 truncate text-compact font-semibold text-text">
+                      {draft.htmAssetFileName || 'Attached brand HTM sketch'}
+                    </p>
+                    <p className="m-0 font-mono text-meta text-muted">{draft.htmLibraryAssetId}</p>
                   </div>
-                )}
+                </div>
+              )}
+            </div>
 
-                {/* Brand-scoped HTM sketch upload */}
-                <div className="flex flex-col gap-2 rounded-card border border-line bg-wash p-3 sm:col-span-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="m-0 text-label font-semibold text-text">How-to-Measure (HTM) sketch</p>
-                      <p className="m-0 text-meta text-muted">
-                        Stored at the brand level so deleting any style never breaks shared sketches.
-                      </p>
+            <div className="sm:col-span-2">
+              <TextField label="Notes" value={draft.notes} onChange={(notes) => setDraft((d) => ({ ...d, notes }))} />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="primary"
+              isDisabled={saving || uploadingHtm}
+              data-testid="btn-save-pom-library-form"
+              onPress={() => void handleSaveForm()}
+            >
+              {saving ? 'Saving…' : editingPom ? 'Save new version' : 'Save to library'}
+            </Button>
+          </div>
+
+          {/* Where-used summary & explicit propagation confirmation */}
+          {editingPom && (
+            <LibraryWhereUsedPanel
+              whereUsed={whereUsed}
+              propagating={propagating}
+              itemLabelPrefix="Row"
+              panelTestId="pom-library-where-used"
+              propagateButtonTestId="btn-propagate-pom-library-item"
+              onPropagate={() => void handlePropagate(editingPom.id, 'pom')}
+            />
+          )}
+        </>
+      }
+      listContent={
+        <>
+          {/* Search & Controls */}
+          <LibrarySearchToolbar
+            search={search}
+            onSearchChange={setSearch}
+            searchLabel="Search brand POM library"
+            searchPlaceholder="Search POM code or name"
+            searchInputTestId="pom-library-search-input"
+            showArchived={showArchived}
+            onToggleShowArchived={() => setShowArchived((v) => !v)}
+            isReadOnly={isReadOnly}
+            createButtonLabel="New brand POM"
+            createButtonTestId="btn-new-pom-library-item"
+            createButtonFocusKey="new"
+            onCreate={() => {
+              setError(null);
+              setStatusMessage(null);
+              setReturnFocusKey('new');
+              setDraft(emptyPomDraft(project.baseMeasurementUnit));
+              setIsCreating(true);
+            }}
+          />
+
+          {/* POM Library List */}
+          {loading ? (
+            <p className="text-label text-muted">Loading brand POM library…</p>
+          ) : poms.length === 0 ? (
+            <div className="rounded-card bg-surface p-5 text-label text-muted">
+              <p className="font-semibold text-text">No Points of Measure in your brand library yet.</p>
+              <p className="mt-1">
+                Create one here or click “Save to library” on any measurement card to reuse tolerances, grading rules,
+                and HTM sketches across styles.
+              </p>
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {poms.map((item) => (
+                <li
+                  key={item.id}
+                  className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
+                  data-testid={`library-pom-${item.pomCode}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-button border border-line bg-raised p-1">
+                        {item.htmLibraryAssetId ? (
+                          <img
+                            src={techPackApiClient.getLibraryAssetDownloadUrl(item.htmLibraryAssetId)}
+                            alt={`HTM sketch for ${item.name}`}
+                            className="size-full object-contain"
+                          />
+                        ) : (
+                          <Ruler aria-hidden className="size-5 text-muted" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-meta font-semibold">{item.pomCode}</span>
+                          <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
+                            v{item.version}
+                          </span>
+                          {item.isArchived && (
+                            <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
+                          )}
+                        </div>
+                        <LibraryCardTitle className="mt-0.5 text-body font-bold text-text [overflow-wrap:anywhere]">
+                          {item.name}
+                        </LibraryCardTitle>
+                        <p className="mt-0.5 font-mono text-meta text-muted">
+                          {formatPomToleranceSummary(item)} · {formatPomGradingSummary(item)} ·{' '}
+                          {formatUsageSummary(item)}
+                        </p>
+                        {item.spec.measurementMethod && (
+                          <p className="mt-1 line-clamp-2 text-compact text-muted">{item.spec.measurementMethod}</p>
+                        )}
+                      </div>
                     </div>
-                    <input
-                      ref={htmInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                      className="hidden"
-                      data-testid="pom-htm-file-input"
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        event.target.value = '';
-                        void handleUploadHtmSketch(file);
-                      }}
-                    />
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-1">
                       <Button
                         size="small"
-                        variant="secondary"
-                        isDisabled={uploadingHtm}
-                        onPress={() => htmInputRef.current?.click()}
+                        variant="quiet"
+                        aria-label={formatLibraryActionLabel('Edit', item.pomCode, item.name)}
+                        data-testid={`btn-edit-library-pom-${item.pomCode}`}
+                        data-library-focus-key={item.id}
+                        onPress={() => void openEditPom(item)}
                       >
-                        <ImagePlus aria-hidden className="size-4" />
-                        {uploadingHtm
-                          ? 'Uploading…'
-                          : draft.htmLibraryAssetId
-                            ? 'Replace HTM sketch'
-                            : 'Upload HTM sketch'}
+                        <Pencil aria-hidden className="size-4" />
+                        Edit
                       </Button>
-                      {draft.htmLibraryAssetId && (
+                      {!isReadOnly && (
                         <Button
                           size="small"
                           variant="quiet"
-                          className="text-danger"
-                          onPress={() => setDraft((d) => ({ ...d, htmLibraryAssetId: '', htmAssetFileName: '' }))}
+                          aria-label={formatLibraryActionLabel(
+                            item.isArchived ? 'Restore' : 'Archive',
+                            item.pomCode,
+                            item.name,
+                          )}
+                          onPress={() => void handleArchivePom(item)}
                         >
-                          <Trash2 aria-hidden className="size-4" />
-                          Remove
+                          {item.isArchived ? (
+                            <ArchiveRestore aria-hidden className="size-4" />
+                          ) : (
+                            <Archive aria-hidden className="size-4" />
+                          )}
                         </Button>
                       )}
                     </div>
                   </div>
-                  {draft.htmLibraryAssetId && (
-                    <div className="flex items-center gap-3 rounded-button border border-line bg-surface p-2">
-                      <img
-                        src={techPackApiClient.getLibraryAssetDownloadUrl(draft.htmLibraryAssetId)}
-                        alt={`HTM sketch preview for ${draft.name || draft.pomCode}`}
-                        className="size-16 shrink-0 rounded border border-line bg-raised object-contain p-1"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="m-0 truncate text-compact font-semibold text-text">
-                          {draft.htmAssetFileName || 'Attached brand HTM sketch'}
-                        </p>
-                        <p className="m-0 font-mono text-meta text-muted">{draft.htmLibraryAssetId}</p>
-                      </div>
+
+                  {!isReadOnly && !item.isArchived && (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                      <Button
+                        size="small"
+                        variant="primary"
+                        aria-label={formatLibraryActionLabel('Link to style', item.pomCode, item.name)}
+                        data-testid={`btn-link-library-pom-${item.pomCode}`}
+                        onPress={() => handleInsertPom(item, 'linked')}
+                      >
+                        <Link2 aria-hidden className="size-4" />
+                        Link to style
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="secondary"
+                        aria-label={formatLibraryActionLabel('Copy detached', item.pomCode, item.name)}
+                        data-testid={`btn-detach-library-pom-${item.pomCode}`}
+                        onPress={() => handleInsertPom(item, 'detached')}
+                      >
+                        <Copy aria-hidden className="size-4" />
+                        Copy detached
+                      </Button>
                     </div>
                   )}
-                </div>
-
-                <div className="sm:col-span-2">
-                  <TextField
-                    label="Notes"
-                    value={draft.notes}
-                    onChange={(notes) => setDraft((d) => ({ ...d, notes }))}
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button
-                  variant="primary"
-                  isDisabled={saving || uploadingHtm}
-                  data-testid="btn-save-pom-library-form"
-                  onPress={() => void handleSaveForm()}
-                >
-                  {saving ? 'Saving…' : editingPom ? 'Save new version' : 'Save to library'}
-                </Button>
-              </div>
-
-              {/* Where-used summary & explicit propagation confirmation */}
-              {editingPom && (
-                <LibraryWhereUsedPanel
-                  whereUsed={whereUsed}
-                  propagating={propagating}
-                  itemLabelPrefix="Row"
-                  panelTestId="pom-library-where-used"
-                  propagateButtonTestId="btn-propagate-pom-library-item"
-                  onPropagate={() => void handlePropagate(editingPom.id, 'pom')}
-                />
-              )}
-            </div>
-          ) : (
-            <>
-              {/* Search & Controls */}
-              <LibrarySearchToolbar
-                search={search}
-                onSearchChange={setSearch}
-                searchLabel="Search brand POM library"
-                searchPlaceholder="Search POM code or name"
-                searchInputTestId="pom-library-search-input"
-                showArchived={showArchived}
-                onToggleShowArchived={() => setShowArchived((v) => !v)}
-                isReadOnly={isReadOnly}
-                createButtonLabel="New brand POM"
-                createButtonTestId="btn-new-pom-library-item"
-                onCreate={() => {
-                  setError(null);
-                  setStatusMessage(null);
-                  setDraft(emptyPomDraft(project.baseMeasurementUnit));
-                  setIsCreating(true);
-                }}
-              />
-
-              {/* POM Library List */}
-              {loading ? (
-                <p className="text-label text-muted">Loading brand POM library…</p>
-              ) : poms.length === 0 ? (
-                <div className="rounded-card bg-surface p-5 text-label text-muted">
-                  <p className="font-semibold text-text">No Points of Measure in your brand library yet.</p>
-                  <p className="mt-1">
-                    Create one here or click “Save to library” on any measurement card to reuse tolerances, grading
-                    rules, and HTM sketches across styles.
-                  </p>
-                </div>
-              ) : (
-                <ul className="flex flex-col gap-3">
-                  {poms.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4"
-                      data-testid={`library-pom-${item.pomCode}`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-3">
-                          <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-button border border-line bg-raised p-1">
-                            {item.htmLibraryAssetId ? (
-                              <img
-                                src={techPackApiClient.getLibraryAssetDownloadUrl(item.htmLibraryAssetId)}
-                                alt={`HTM sketch for ${item.name}`}
-                                className="size-full object-contain"
-                              />
-                            ) : (
-                              <Ruler aria-hidden className="size-5 text-muted" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono text-meta font-semibold">{item.pomCode}</span>
-                              <span className="rounded-chip bg-wash px-2 py-0.5 font-mono text-micro text-muted">
-                                v{item.version}
-                              </span>
-                              {item.isArchived && (
-                                <span className="rounded-chip bg-wash px-2 py-0.5 text-micro text-muted">Archived</span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 text-body font-bold text-text [overflow-wrap:anywhere]">{item.name}</p>
-                            <p className="mt-0.5 font-mono text-meta text-muted">
-                              {formatPomToleranceSummary(item)} · {formatPomGradingSummary(item)} ·{' '}
-                              {formatUsageSummary(item)}
-                            </p>
-                            {item.spec.measurementMethod && (
-                              <p className="mt-1 line-clamp-2 text-compact text-muted">{item.spec.measurementMethod}</p>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Button
-                            size="small"
-                            variant="quiet"
-                            aria-label={`Edit ${item.pomCode}`}
-                            data-testid={`btn-edit-library-pom-${item.pomCode}`}
-                            onPress={() => void openEditPom(item)}
-                          >
-                            <Pencil aria-hidden className="size-4" />
-                            Edit
-                          </Button>
-                          {!isReadOnly && (
-                            <Button
-                              size="small"
-                              variant="quiet"
-                              aria-label={item.isArchived ? `Restore ${item.pomCode}` : `Archive ${item.pomCode}`}
-                              onPress={() => void handleArchivePom(item)}
-                            >
-                              {item.isArchived ? (
-                                <ArchiveRestore aria-hidden className="size-4" />
-                              ) : (
-                                <Archive aria-hidden className="size-4" />
-                              )}
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-
-                      {!isReadOnly && !item.isArchived && (
-                        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-                          <Button
-                            size="small"
-                            variant="primary"
-                            data-testid={`btn-link-library-pom-${item.pomCode}`}
-                            onPress={() => handleInsertPom(item, 'linked')}
-                          >
-                            <Link2 aria-hidden className="size-4" />
-                            Link to style
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="secondary"
-                            data-testid={`btn-detach-library-pom-${item.pomCode}`}
-                            onPress={() => handleInsertPom(item, 'detached')}
-                          >
-                            <Copy aria-hidden className="size-4" />
-                            Copy detached
-                          </Button>
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {poms.length > 0 && (
-                <div className="flex items-center gap-2 rounded-card bg-wash px-3 py-2 text-meta text-muted">
-                  <BookMarked aria-hidden className="size-4 shrink-0" />
-                  <span>
-                    Select Edit on any brand POM to review where-used styles and push updates to linked drafts.
-                  </span>
-                </div>
-              )}
-            </>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-      )}
-    </Sheet>
+
+          {poms.length > 0 && (
+            <div className="flex items-center gap-2 rounded-card bg-wash px-3 py-2 text-meta text-muted">
+              <BookMarked aria-hidden className="size-4 shrink-0" />
+              <span>Select Edit on any brand POM to review where-used styles and push updates to linked drafts.</span>
+            </div>
+          )}
+        </>
+      }
+    />
   );
 }

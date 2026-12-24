@@ -2,6 +2,7 @@ import { RefreshCw } from 'lucide-react';
 import type { LibraryWhereUsedEntry } from '../../../domain/materialLibrarySchemas';
 import { Button } from '../../components/Button';
 import { StatusChip } from '../../components/StatusChip';
+import { LibraryWhereUsedHeading } from './LibraryDrawerShell';
 
 type LibraryWhereUsedPanelProps = {
   whereUsed: LibraryWhereUsedEntry[];
@@ -27,7 +28,7 @@ export function LibraryWhereUsedPanel({
     <div className="flex flex-col gap-3 border-t border-line pt-4" data-testid={panelTestId}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h4 className="text-label font-bold">Where used ({whereUsed.length})</h4>
+          <LibraryWhereUsedHeading count={whereUsed.length} />
           <p className="text-meta text-muted">
             {eligibleDraftEntries.length} linked draft style(s) eligible for update
             {nonDraftOrDetachedEntries.length > 0
