@@ -15,6 +15,14 @@ import {
 import { AuthorizationError, identityAccessService } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 import {
+  LIBRARY_ASSET_SELECT_COLUMNS,
+  type LibraryAssetRow,
+  PROJECT_ASSET_SELECT_COLUMNS,
+  type ProjectAssetRow,
+  parseLibraryAssetRow,
+  parseProjectAssetRow,
+} from './assetRecordMappers';
+import {
   type ID1CompatibleSqlDriver,
   type IR2CompatibleObjectStorageDriver,
   validateSafeStorageObjectKey,
@@ -225,6 +233,85 @@ export class ProjectAssetStorageService {
       .run();
   }
 
+  private prepareUploadPayload(params: {
+    contentBase64OrUtf8: string;
+    encoding?: 'base64' | 'utf8';
+    mimeType: string;
+    extension: string;
+    resourceLabel: 'asset file' | 'HTM sketch';
+  }): { buffer: Buffer; sha256Hex: string; sanitizedSvgApplied: boolean } {
+    const encoding = params.encoding ?? 'base64';
+    let buffer: Buffer =
+      encoding === 'utf8'
+        ? Buffer.from(params.contentBase64OrUtf8 ?? '', 'utf8')
+        : Buffer.from(params.contentBase64OrUtf8 ?? '', 'base64');
+
+    if (buffer.byteLength === 0) {
+      throw new Error(`Cannot upload an empty (0-byte) ${params.resourceLabel}.`);
+    }
+    if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
+      const sizeLabel = params.resourceLabel === 'asset file' ? 'Asset file size' : `${params.resourceLabel} file size`;
+      throw new Error(
+        `${sizeLabel} (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
+      );
+    }
+
+    let sanitizedSvgApplied = false;
+    if (params.mimeType === 'image/svg+xml' || params.extension === '.svg') {
+      const textContent = buffer.toString('utf8');
+      if (!textContent.includes('<svg')) {
+        throw new Error('Invalid SVG file: missing <svg> root element.');
+      }
+      const { sanitizedSvg, modified } = sanitizeSvgContent(textContent);
+      buffer = Buffer.from(sanitizedSvg, 'utf8');
+      sanitizedSvgApplied = modified;
+    }
+
+    const sha256Hex = crypto.createHash('sha256').update(buffer).digest('hex');
+    return { buffer, sha256Hex, sanitizedSvgApplied };
+  }
+
+  private async persistObjectWithRollback(params: {
+    r2ObjectKey: string;
+    body: Buffer;
+    contentType: string;
+    customMetadata: Record<string, string>;
+    insertMetadata: () => Promise<void>;
+  }): Promise<void> {
+    await this.r2Driver.put(params.r2ObjectKey, new Uint8Array(params.body), {
+      contentType: params.contentType,
+      customMetadata: params.customMetadata,
+    });
+
+    try {
+      await params.insertMetadata();
+    } catch (dbErr) {
+      // Compensating cleanup if DB metadata insert fails after R2 object upload
+      await this.r2Driver.delete(params.r2ObjectKey).catch(() => false);
+      throw dbErr;
+    }
+  }
+
+  private buildSafeDownloadHeaders(params: {
+    mimeType: string;
+    byteLength: number;
+    sanitizedName: string;
+    disposition: 'attachment' | 'inline';
+    cacheControl?: string;
+  }): Record<string, string> {
+    const headers: Record<string, string> = {
+      'Content-Type': params.mimeType,
+      'Content-Length': String(params.byteLength),
+      'Content-Disposition': `${params.disposition}; filename="${params.sanitizedName}"`,
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+    };
+    if (params.cacheControl) {
+      headers['Cache-Control'] = params.cacheControl;
+    }
+    return headers;
+  }
+
   /**
    * Uploads and persists a project asset after enforcing RBAC, size, MIME, extension,
    * and SVG active-content sanitization policies.
@@ -277,33 +364,14 @@ export class ProjectAssetStorageService {
       );
     }
 
-    const encoding = input.encoding ?? 'base64';
-    let buffer: Buffer =
-      encoding === 'utf8'
-        ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
-        : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
+    const { buffer, sha256Hex, sanitizedSvgApplied } = this.prepareUploadPayload({
+      contentBase64OrUtf8: input.contentBase64OrUtf8,
+      encoding: input.encoding,
+      mimeType,
+      extension,
+      resourceLabel: 'asset file',
+    });
 
-    if (buffer.byteLength === 0) {
-      throw new Error('Cannot upload an empty (0-byte) asset file.');
-    }
-    if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
-      throw new Error(
-        `Asset file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
-      );
-    }
-
-    let sanitizedSvgApplied = false;
-    if (mimeType === 'image/svg+xml' || extension === '.svg') {
-      const textContent = buffer.toString('utf8');
-      if (!textContent.includes('<svg')) {
-        throw new Error('Invalid SVG file: missing <svg> root element.');
-      }
-      const { sanitizedSvg, modified } = sanitizeSvgContent(textContent);
-      buffer = Buffer.from(sanitizedSvg, 'utf8');
-      sanitizedSvgApplied = modified;
-    }
-
-    const sha256Hex = crypto.createHash('sha256').update(buffer).digest('hex');
     const assetId = `ast_${Date.now()}_${crypto.randomBytes(5).toString('hex')}`;
     const safeOrgSegment = project.organizationId.replace(/[^a-zA-Z0-9_-]/g, '_');
     const safePrjSegment = project.id.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -315,7 +383,9 @@ export class ProjectAssetStorageService {
     const isSubmissionShared = input.isSubmissionShared ?? true;
     const nowIso = new Date().toISOString();
 
-    await this.r2Driver.put(r2ObjectKey, new Uint8Array(buffer), {
+    await this.persistObjectWithRollback({
+      r2ObjectKey,
+      body: buffer,
       contentType: mimeType,
       customMetadata: {
         assetId,
@@ -323,40 +393,35 @@ export class ProjectAssetStorageService {
         organizationId: project.organizationId,
         sha256Hex,
       },
+      insertMetadata: async () => {
+        await this.driver
+          .prepare(
+            `INSERT INTO project_assets (
+              id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
+              file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+              r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            assetId,
+            project.id,
+            project.organizationId,
+            actor.userId,
+            actor.displayName,
+            originalName,
+            sanitizedName,
+            mimeType,
+            buffer.byteLength,
+            sha256Hex,
+            r2ObjectKey,
+            category,
+            isSubmissionShared ? 1 : 0,
+            sanitizedSvgApplied ? 1 : 0,
+            nowIso,
+          )
+          .run();
+      },
     });
-
-    try {
-      await this.driver
-        .prepare(
-          `INSERT INTO project_assets (
-            id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
-            file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-            r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          assetId,
-          project.id,
-          project.organizationId,
-          actor.userId,
-          actor.displayName,
-          originalName,
-          sanitizedName,
-          mimeType,
-          buffer.byteLength,
-          sha256Hex,
-          r2ObjectKey,
-          category,
-          isSubmissionShared ? 1 : 0,
-          sanitizedSvgApplied ? 1 : 0,
-          nowIso,
-        )
-        .run();
-    } catch (dbErr) {
-      // Compensating cleanup if DB metadata insert fails after R2 object upload
-      await this.r2Driver.delete(r2ObjectKey).catch(() => false);
-      throw dbErr;
-    }
 
     const record = ProjectAssetRecordSchema.parse({
       id: assetId,
@@ -404,53 +469,15 @@ export class ProjectAssetStorageService {
 
     const rows = await this.driver
       .prepare(
-        `SELECT id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
-                file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-                r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
+        `SELECT ${PROJECT_ASSET_SELECT_COLUMNS}
          FROM project_assets
          WHERE project_id = ? AND deleted_at IS NULL
          ORDER BY created_at DESC`,
       )
       .bind(projectId)
-      .all<{
-        id: string;
-        project_id: string;
-        organization_id: string;
-        uploaded_by_user_id: string;
-        uploaded_by_name: string;
-        file_name: string;
-        sanitized_name: string;
-        mime_type: string;
-        size_bytes: number;
-        sha256_hex: string;
-        r2_object_key: string;
-        asset_category: ProjectAssetCategory;
-        is_submission_shared: number;
-        sanitized_svg_applied: number;
-        created_at: string;
-      }>();
+      .all<ProjectAssetRow>();
 
-    return rows
-      .filter((r) => isOwningOrg || r.is_submission_shared === 1)
-      .map((r) =>
-        ProjectAssetRecordSchema.parse({
-          id: r.id,
-          projectId: r.project_id,
-          organizationId: r.organization_id,
-          uploadedByUserId: r.uploaded_by_user_id,
-          uploadedByName: r.uploaded_by_name,
-          fileName: r.file_name,
-          sanitizedName: r.sanitized_name,
-          mimeType: r.mime_type,
-          sizeBytes: r.size_bytes,
-          sha256Hex: r.sha256_hex,
-          r2ObjectKey: r.r2_object_key,
-          assetCategory: r.asset_category,
-          isSubmissionShared: r.is_submission_shared === 1,
-          sanitizedSvgApplied: r.sanitized_svg_applied === 1,
-          createdAt: r.created_at,
-        }),
-      );
+    return rows.filter((r) => isOwningOrg || r.is_submission_shared === 1).map(parseProjectAssetRow);
   }
 
   /**
@@ -483,31 +510,13 @@ export class ProjectAssetStorageService {
       const placeholders = chunk.map(() => '?').join(', ');
       const rows = await this.driver
         .prepare(
-          `SELECT id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
-                  file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-                  r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
+          `SELECT ${PROJECT_ASSET_SELECT_COLUMNS}
            FROM project_assets
            WHERE project_id IN (${placeholders}) AND deleted_at IS NULL
            ORDER BY created_at DESC`,
         )
         .bind(...chunk)
-        .all<{
-          id: string;
-          project_id: string;
-          organization_id: string;
-          uploaded_by_user_id: string;
-          uploaded_by_name: string;
-          file_name: string;
-          sanitized_name: string;
-          mime_type: string;
-          size_bytes: number;
-          sha256_hex: string;
-          r2_object_key: string;
-          asset_category: ProjectAssetCategory;
-          is_submission_shared: number;
-          sanitized_svg_applied: number;
-          created_at: string;
-        }>();
+        .all<ProjectAssetRow>();
 
       for (const r of rows) {
         const isOwningOrg = isOwningOrgByProjectId.get(r.project_id) ?? false;
@@ -516,25 +525,7 @@ export class ProjectAssetStorageService {
         }
         const bucket = result.get(r.project_id);
         if (!bucket) continue;
-        bucket.push(
-          ProjectAssetRecordSchema.parse({
-            id: r.id,
-            projectId: r.project_id,
-            organizationId: r.organization_id,
-            uploadedByUserId: r.uploaded_by_user_id,
-            uploadedByName: r.uploaded_by_name,
-            fileName: r.file_name,
-            sanitizedName: r.sanitized_name,
-            mimeType: r.mime_type,
-            sizeBytes: r.size_bytes,
-            sha256Hex: r.sha256_hex,
-            r2ObjectKey: r.r2_object_key,
-            assetCategory: r.asset_category,
-            isSubmissionShared: r.is_submission_shared === 1,
-            sanitizedSvgApplied: r.sanitized_svg_applied === 1,
-            createdAt: r.created_at,
-          }),
-        );
+        bucket.push(parseProjectAssetRow(r));
       }
     }
 
@@ -550,52 +541,18 @@ export class ProjectAssetStorageService {
   ): Promise<{ asset: ProjectAssetRecord; body: Uint8Array; safeHeaders: Record<string, string> }> {
     const row = await this.driver
       .prepare(
-        `SELECT id, project_id, organization_id, uploaded_by_user_id, uploaded_by_name,
-                file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-                r2_object_key, asset_category, is_submission_shared, sanitized_svg_applied, created_at
+        `SELECT ${PROJECT_ASSET_SELECT_COLUMNS}
          FROM project_assets
          WHERE id = ? AND deleted_at IS NULL`,
       )
       .bind(assetId)
-      .first<{
-        id: string;
-        project_id: string;
-        organization_id: string;
-        uploaded_by_user_id: string;
-        uploaded_by_name: string;
-        file_name: string;
-        sanitized_name: string;
-        mime_type: string;
-        size_bytes: number;
-        sha256_hex: string;
-        r2_object_key: string;
-        asset_category: ProjectAssetCategory;
-        is_submission_shared: number;
-        sanitized_svg_applied: number;
-        created_at: string;
-      }>();
+      .first<ProjectAssetRow>();
 
     if (!row) {
       throw new NotFoundError(`Asset "${assetId}" not found.`);
     }
 
-    const asset = ProjectAssetRecordSchema.parse({
-      id: row.id,
-      projectId: row.project_id,
-      organizationId: row.organization_id,
-      uploadedByUserId: row.uploaded_by_user_id,
-      uploadedByName: row.uploaded_by_name,
-      fileName: row.file_name,
-      sanitizedName: row.sanitized_name,
-      mimeType: row.mime_type,
-      sizeBytes: row.size_bytes,
-      sha256Hex: row.sha256_hex,
-      r2ObjectKey: row.r2_object_key,
-      assetCategory: row.asset_category,
-      isSubmissionShared: row.is_submission_shared === 1,
-      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
-      createdAt: row.created_at,
-    });
+    const asset = parseProjectAssetRow(row);
 
     // Verify project and asset access using lightweight scalar metadata
     let project: Pick<TechPackProject, 'id' | 'organizationId'>;
@@ -652,13 +609,12 @@ export class ProjectAssetStorageService {
       metadata: { assetId: asset.id },
     });
 
-    const safeHeaders: Record<string, string> = {
-      'Content-Type': asset.mimeType,
-      'Content-Length': String(r2Object.body.byteLength),
-      'Content-Disposition': `attachment; filename="${asset.sanitizedName}"`,
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-    };
+    const safeHeaders = this.buildSafeDownloadHeaders({
+      mimeType: asset.mimeType,
+      byteLength: r2Object.body.byteLength,
+      sanitizedName: asset.sanitizedName,
+      disposition: 'attachment',
+    });
 
     return {
       asset,
@@ -759,33 +715,14 @@ export class ProjectAssetStorageService {
       );
     }
 
-    const encoding = input.encoding ?? 'base64';
-    let buffer: Buffer =
-      encoding === 'utf8'
-        ? Buffer.from(input.contentBase64OrUtf8 ?? '', 'utf8')
-        : Buffer.from(input.contentBase64OrUtf8 ?? '', 'base64');
+    const { buffer, sha256Hex, sanitizedSvgApplied } = this.prepareUploadPayload({
+      contentBase64OrUtf8: input.contentBase64OrUtf8,
+      encoding: input.encoding,
+      mimeType,
+      extension,
+      resourceLabel: 'HTM sketch',
+    });
 
-    if (buffer.byteLength === 0) {
-      throw new Error('Cannot upload an empty (0-byte) HTM sketch.');
-    }
-    if (buffer.byteLength > MAX_ASSET_SIZE_BYTES) {
-      throw new Error(
-        `HTM sketch file size (${buffer.byteLength} bytes) exceeds maximum limit of ${MAX_ASSET_SIZE_BYTES} bytes (5 MB).`,
-      );
-    }
-
-    let sanitizedSvgApplied = false;
-    if (mimeType === 'image/svg+xml' || extension === '.svg') {
-      const textContent = buffer.toString('utf8');
-      if (!textContent.includes('<svg')) {
-        throw new Error('Invalid SVG file: missing <svg> root element.');
-      }
-      const { sanitizedSvg, modified } = sanitizeSvgContent(textContent);
-      buffer = Buffer.from(sanitizedSvg, 'utf8');
-      sanitizedSvgApplied = modified;
-    }
-
-    const sha256Hex = crypto.createHash('sha256').update(buffer).digest('hex');
     const assetId = `libast_${Date.now()}_${crypto.randomBytes(5).toString('hex')}`;
     const safeOrgSegment = actor.organizationId.replace(/[^a-zA-Z0-9_-]/g, '_');
     const r2ObjectKey = validateSafeStorageObjectKey(
@@ -794,7 +731,9 @@ export class ProjectAssetStorageService {
     const assetKind = input.assetKind ?? 'htm_sketch';
     const nowIso = new Date().toISOString();
 
-    await this.r2Driver.put(r2ObjectKey, new Uint8Array(buffer), {
+    await this.persistObjectWithRollback({
+      r2ObjectKey,
+      body: buffer,
       contentType: mimeType,
       customMetadata: {
         assetId,
@@ -802,37 +741,33 @@ export class ProjectAssetStorageService {
         assetKind,
         sha256Hex,
       },
+      insertMetadata: async () => {
+        await this.driver
+          .prepare(
+            `INSERT INTO library_assets (
+              id, organization_id, uploaded_by_user_id, uploaded_by_name,
+              file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
+              r2_object_key, asset_kind, sanitized_svg_applied, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            assetId,
+            actor.organizationId,
+            actor.userId,
+            actor.displayName,
+            originalName,
+            sanitizedName,
+            mimeType,
+            buffer.byteLength,
+            sha256Hex,
+            r2ObjectKey,
+            assetKind,
+            sanitizedSvgApplied ? 1 : 0,
+            nowIso,
+          )
+          .run();
+      },
     });
-
-    try {
-      await this.driver
-        .prepare(
-          `INSERT INTO library_assets (
-            id, organization_id, uploaded_by_user_id, uploaded_by_name,
-            file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-            r2_object_key, asset_kind, sanitized_svg_applied, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          assetId,
-          actor.organizationId,
-          actor.userId,
-          actor.displayName,
-          originalName,
-          sanitizedName,
-          mimeType,
-          buffer.byteLength,
-          sha256Hex,
-          r2ObjectKey,
-          assetKind,
-          sanitizedSvgApplied ? 1 : 0,
-          nowIso,
-        )
-        .run();
-    } catch (dbErr) {
-      await this.r2Driver.delete(r2ObjectKey).catch(() => false);
-      throw dbErr;
-    }
 
     const record = LibraryAssetRecordSchema.parse({
       id: assetId,
@@ -877,62 +812,31 @@ export class ProjectAssetStorageService {
   ): Promise<{ asset: LibraryAssetRecord; body: Uint8Array; safeHeaders: Record<string, string> }> {
     const row = await this.driver
       .prepare(
-        `SELECT id, organization_id, uploaded_by_user_id, uploaded_by_name,
-                file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-                r2_object_key, asset_kind, sanitized_svg_applied, created_at
+        `SELECT ${LIBRARY_ASSET_SELECT_COLUMNS}
          FROM library_assets
          WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
       )
       .bind(assetId, actor.organizationId)
-      .first<{
-        id: string;
-        organization_id: string;
-        uploaded_by_user_id: string;
-        uploaded_by_name: string;
-        file_name: string;
-        sanitized_name: string;
-        mime_type: string;
-        size_bytes: number;
-        sha256_hex: string;
-        r2_object_key: string;
-        asset_kind: 'htm_sketch';
-        sanitized_svg_applied: number;
-        created_at: string;
-      }>();
+      .first<LibraryAssetRow>();
 
     if (!row) {
       throw new NotFoundError(`Library asset "${assetId}" was not found.`);
     }
 
-    const asset = LibraryAssetRecordSchema.parse({
-      id: row.id,
-      organizationId: row.organization_id,
-      uploadedByUserId: row.uploaded_by_user_id,
-      uploadedByName: row.uploaded_by_name,
-      fileName: row.file_name,
-      sanitizedName: row.sanitized_name,
-      mimeType: row.mime_type,
-      sizeBytes: row.size_bytes,
-      sha256Hex: row.sha256_hex,
-      r2ObjectKey: row.r2_object_key,
-      assetKind: row.asset_kind,
-      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
-      createdAt: row.created_at,
-    });
+    const asset = parseLibraryAssetRow(row);
 
     const r2Object = await this.r2Driver.get(asset.r2ObjectKey);
     if (!r2Object) {
       throw new NotFoundError(`Storage object for library asset "${asset.id}" is missing from storage.`);
     }
 
-    const safeHeaders: Record<string, string> = {
-      'Content-Type': asset.mimeType,
-      'Content-Length': String(r2Object.body.byteLength),
-      'Content-Disposition': `inline; filename="${asset.sanitizedName}"`,
-      'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-      'Cache-Control': 'private, max-age=300',
-    };
+    const safeHeaders = this.buildSafeDownloadHeaders({
+      mimeType: asset.mimeType,
+      byteLength: r2Object.body.byteLength,
+      sanitizedName: asset.sanitizedName,
+      disposition: 'inline',
+      cacheControl: 'private, max-age=300',
+    });
 
     return {
       asset,

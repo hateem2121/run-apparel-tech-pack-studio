@@ -70,7 +70,6 @@ import {
   type CreateLibraryPomInput,
   CreateLibraryPomInputSchema,
   type LibraryAssetRecord,
-  LibraryAssetRecordSchema,
   type LibraryColorwayRecord,
   LibraryColorwayRecordSchema,
   type LibraryItemType,
@@ -173,6 +172,7 @@ import type {
   UpdateProjectInput,
   UpdateTemplateDraftInput,
 } from '../services/contracts';
+import { LIBRARY_ASSET_SELECT_COLUMNS, type LibraryAssetRow, parseLibraryAssetRow } from './assetRecordMappers';
 import { BATCH_R2_READ_CONCURRENCY, mapWithConcurrency } from './asyncConcurrency';
 import { sanitizeLicensedCareSymbolPackGlyphs } from './careSymbolPackSanitizer';
 import { type ID1CompatibleSqlDriver, type ID1PreparedStatement, NodeSqliteD1Driver } from './cloudStorageAbstraction';
@@ -6984,38 +6984,6 @@ export class SqliteTechPackStore
     );
   }
 
-  private parseLibraryAssetRow(row: {
-    id: string;
-    organization_id: string;
-    uploaded_by_user_id: string;
-    uploaded_by_name: string;
-    file_name: string;
-    sanitized_name: string;
-    mime_type: string;
-    size_bytes: number;
-    sha256_hex: string;
-    r2_object_key: string;
-    asset_kind: 'htm_sketch';
-    sanitized_svg_applied: number;
-    created_at: string;
-  }): LibraryAssetRecord {
-    return LibraryAssetRecordSchema.parse({
-      id: row.id,
-      organizationId: row.organization_id,
-      uploadedByUserId: row.uploaded_by_user_id,
-      uploadedByName: row.uploaded_by_name,
-      fileName: row.file_name,
-      sanitizedName: row.sanitized_name,
-      mimeType: row.mime_type,
-      sizeBytes: row.size_bytes,
-      sha256Hex: row.sha256_hex,
-      r2ObjectKey: row.r2_object_key,
-      assetKind: row.asset_kind,
-      sanitizedSvgApplied: row.sanitized_svg_applied === 1,
-      createdAt: row.created_at,
-    });
-  }
-
   private parseJoinedLibraryAsset(row: {
     asset_id: string | null;
     asset_organization_id: string | null;
@@ -7049,7 +7017,7 @@ export class SqliteTechPackStore
       return null;
     }
 
-    return this.parseLibraryAssetRow({
+    return parseLibraryAssetRow({
       id: row.asset_id,
       organization_id: row.asset_organization_id,
       uploaded_by_user_id: row.asset_uploaded_by_user_id,
@@ -7073,32 +7041,16 @@ export class SqliteTechPackStore
     if (!assetId) return null;
     const row = await this.driver
       .prepare(
-        `SELECT id, organization_id, uploaded_by_user_id, uploaded_by_name,
-                file_name, sanitized_name, mime_type, size_bytes, sha256_hex,
-                r2_object_key, asset_kind, sanitized_svg_applied, created_at
+        `SELECT ${LIBRARY_ASSET_SELECT_COLUMNS}
          FROM library_assets
          WHERE id = ? AND organization_id = ? AND deleted_at IS NULL`,
       )
       .bind(assetId, organizationId)
-      .first<{
-        id: string;
-        organization_id: string;
-        uploaded_by_user_id: string;
-        uploaded_by_name: string;
-        file_name: string;
-        sanitized_name: string;
-        mime_type: string;
-        size_bytes: number;
-        sha256_hex: string;
-        r2_object_key: string;
-        asset_kind: 'htm_sketch';
-        sanitized_svg_applied: number;
-        created_at: string;
-      }>();
+      .first<LibraryAssetRow>();
 
     if (!row) return null;
 
-    return this.parseLibraryAssetRow(row);
+    return parseLibraryAssetRow(row);
   }
 
   private async assertLibraryAssetBelongsToOrg(organizationId: string, assetId: string | undefined): Promise<void> {
