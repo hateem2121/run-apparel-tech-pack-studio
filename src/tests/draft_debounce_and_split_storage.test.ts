@@ -425,3 +425,70 @@ test('regression guard: App.tsx keeps handleChangeProjectDraft debounced and doe
   assert.ok(appSource.includes('delayMs: 250'), 'Validation debounce delay must be 250 ms');
   assert.ok(appSource.includes('delayMs: 500'), 'Browser draft debounce delay must be 500 ms');
 });
+
+test('regression guard: handleOpenProject in App.tsx and DeferredMenu.tsx have no eager requestIdleCallback warmup and gate draft recovery on run_tp_draft_buffer_v1_ keys', () => {
+  const appSource = readFileSync('src/App.tsx', 'utf8');
+  const deferredMenuSource = readFileSync('src/ui/components/DeferredMenu.tsx', 'utf8');
+  const openProjectMatch = appSource.match(
+    /const handleOpenProject = useCallback\([\s\S]*?\n {4}\[setActiveNav, setActiveProject\],\n {2}\);/,
+  );
+  assert.ok(openProjectMatch, 'handleOpenProject must exist in src/App.tsx');
+  const openProjectBody = openProjectMatch[0];
+
+  assert.doesNotMatch(
+    openProjectBody,
+    /\brequestIdleCallback\b/,
+    'handleOpenProject in src/App.tsx must not schedule eager requestIdleCallback warmup timers',
+  );
+  assert.doesNotMatch(
+    openProjectBody,
+    /\bloadValidationEngine\b/,
+    'handleOpenProject in src/App.tsx must not eagerly warm validationEngine on project open',
+  );
+  assert.doesNotMatch(
+    deferredMenuSource,
+    /\brequestIdleCallback\b/,
+    'src/ui/components/DeferredMenu.tsx must not schedule eager requestIdleCallback preload timers',
+  );
+  assert.ok(
+    appSource.includes('run_tp_draft_buffer_v1_'),
+    'src/App.tsx must check the run_tp_draft_buffer_v1_ localStorage key prefix before importing draftRecoveryService',
+  );
+  assert.ok(
+    openProjectBody.includes('requestAnimationFrame'),
+    'handleOpenProject in src/App.tsx must defer draft recovery loading to the next animation frame when a draft key exists',
+  );
+  assert.ok(
+    appSource.includes("addEventListener('pointerdown'") &&
+      appSource.includes("addEventListener('keydown'") &&
+      appSource.includes("addEventListener('focusin'"),
+    'src/App.tsx must gate validationEngine warmup on first editor interaction',
+  );
+});
+
+test('present run_tp_draft_buffer_v1_ key triggers draft recovery evaluation for the matching project', async () => {
+  const baseProject = await createBomFixture(1);
+  const editedProject: TechPackProject = {
+    ...baseProject,
+    style: { ...baseProject.style, styleName: 'Recovered After Reload' },
+  };
+  await withMockBrowserWindow((local) => {
+    const saved = draftRecoveryService.saveDraftToBuffer(editedProject, baseProject, baseProject.ownerUserId);
+    assert.ok(saved, 'Expected draft to be buffered');
+
+    const matchingKeys: string[] = [];
+    const prefix = `run_tp_draft_buffer_v1_${baseProject.id}`;
+    for (let i = 0; i < local.storage.length; i++) {
+      const key = local.storage.key(i);
+      if (key && (key === prefix || key.startsWith(`${prefix}:`))) {
+        matchingKeys.push(key);
+      }
+    }
+    assert.equal(matchingKeys.length, 1, 'Expected a matching run_tp_draft_buffer_v1_ key in localStorage');
+
+    const buffered = draftRecoveryService.loadBufferedDraft(baseProject.id, baseProject.ownerUserId);
+    const status = evaluateBufferedDraftStatus(buffered, baseProject);
+    assert.equal(status.status, 'recoverable_same_revision');
+    assert.equal(status.envelope?.projectDraft.style.styleName, 'Recovered After Reload');
+  });
+});

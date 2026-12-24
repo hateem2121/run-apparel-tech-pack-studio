@@ -55,3 +55,32 @@ test('the Projects home asks for the account once', async ({ page }, testInfo) =
   );
   expect(count).toBe(1);
 });
+
+test('a clean editor open does not request Menu, validationEngine, or draftRecoveryService before interaction', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Chunk request gating does not depend on width.');
+  const deferredRequests: string[] = [];
+  const deferredPattern = /\/(Menu|validationEngine|draftRecoveryService)(\.tsx?|\.js|-[^/]+\.js)(\?|$)/;
+  page.on('request', (request) => {
+    const url = request.url();
+    if (deferredPattern.test(url)) {
+      deferredRequests.push(url);
+    }
+  });
+
+  await signInAs(page, 'customer_alpha');
+  await page.addInitScript(() => {
+    for (let i = window.localStorage.length - 1; i >= 0; i--) {
+      const key = window.localStorage.key(i);
+      if (key?.startsWith('run_tp_draft_buffer_v1_') || key?.startsWith('run_tp_draft_base_v1_')) {
+        window.localStorage.removeItem(key);
+      }
+    }
+  });
+  await openPack(page);
+  // Wait past the old 300 ms idle warmup timeout to ensure no timer triggers deferred chunks.
+  await page.waitForTimeout(500);
+
+  expect(deferredRequests, 'deferred warmup chunks must stay unloaded before user interaction').toEqual([]);
+});

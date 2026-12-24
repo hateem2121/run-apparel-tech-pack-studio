@@ -65,6 +65,18 @@ test('zodJitless configures Zod v4 jitless mode without statically importing zod
   assert.equal(z.config().jitless, true);
 });
 
+test('handleOpenProject in App.tsx and DeferredMenu.tsx do not schedule eager requestIdleCallback warmups on mount', () => {
+  const appSource = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  const deferredMenuSource = fs.readFileSync(path.resolve('src/ui/components/DeferredMenu.tsx'), 'utf8');
+  const openProjectMatch = appSource.match(
+    /const handleOpenProject = useCallback\([\s\S]*?\n {4}\[setActiveNav, setActiveProject\],\n {2}\);/,
+  );
+  assert.ok(openProjectMatch, 'Expected handleOpenProject in src/App.tsx');
+
+  assert.doesNotMatch(openProjectMatch[0], /\brequestIdleCallback\b/);
+  assert.doesNotMatch(deferredMenuSource, /\brequestIdleCallback\b/);
+});
+
 test('production entry chunk stays below 500 kB and excludes lazy-loaded domain engines and zod', async () => {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-studio-bundle-check-'));
   const previousNodeEnv = process.env.NODE_ENV;
