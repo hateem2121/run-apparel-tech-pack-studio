@@ -22,6 +22,7 @@ import {
 } from '../server/cloudStorageAbstraction';
 import { AccountSessionService } from '../server/securityService';
 import { SqliteTechPackStore } from '../server/sqliteRepository';
+import { AuthorizationError } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 
 function extractCookie(res: Response): string {
@@ -909,6 +910,327 @@ test('listLibraryPoms executes exactly 2 SQL queries via LEFT JOIN and preserves
     );
     assert.equal(withArchived[0].htmAsset?.id, 'ast_a_1');
   } finally {
+    driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Brand POM Library enforces write RBAC: blocks viewer, factory, and inactive actors with 403 while preserving owner/editor writes and viewer reads', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-pom-rbac-test-'));
+  const dbPath = path.join(tmpDir, 'pom-rbac.sqlite');
+  const r2Dir = path.join(tmpDir, 'r2');
+
+  const driver = new NodeSqliteD1Driver(dbPath);
+  const r2Driver = new EphemeralFilesystemR2Driver(r2Dir);
+  const store = new SqliteTechPackStore(driver);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'production',
+    ALLOW_DEV_AUTH_FIXTURES: 'false',
+    ADMIN_BOOTSTRAP_TOKEN: 'bootstrap-pom-rbac-secret-1234',
+  };
+  const accountSvc = new AccountSessionService(driver, { env });
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver,
+    accountService: accountSvc,
+    autoBackup: null,
+    env,
+  });
+
+  const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const port = (server.address() as AddressInfo).port;
+  const base = `http://127.0.0.1:${port}`;
+  const originHeaders = { 'Content-Type': 'application/json', Origin: base };
+
+  try {
+    // 1. Bootstrap admin in production mode
+    const bootRes = await fetch(`${base}/api/v1/auth/bootstrap-admin`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        bootstrapSecret: 'bootstrap-pom-rbac-secret-1234',
+        email: 'admin@pom-rbac.test',
+        displayName: 'RUN Admin',
+        password: 'AdminPassword123!',
+      }),
+    });
+    assert.equal(bootRes.status, 201);
+    const bootJson = (await bootRes.json()) as {
+      user: { id: string; organizationId: string; email: string; displayName: string; organizationName: string };
+    };
+    const adminActor: ActorIdentity = {
+      userId: bootJson.user.id,
+      displayName: bootJson.user.displayName,
+      email: bootJson.user.email,
+      role: 'admin',
+      organizationId: bootJson.user.organizationId,
+      organizationName: bootJson.user.organizationName,
+      isDevelopmentFixture: false,
+      accountStatus: 'active',
+    };
+
+    const acceptInvite = async (token: string, displayName: string, password: string) => {
+      const accRes = await fetch(`${base}/api/v1/auth/invitations/accept`, {
+        method: 'POST',
+        headers: originHeaders,
+        body: JSON.stringify({ token, displayName, password }),
+      });
+      if (accRes.status !== 201) {
+        assert.fail(`accept ${displayName} failed (${accRes.status}): ${await accRes.text()}`);
+      }
+      const cookie = extractCookie(accRes);
+      assert.ok(cookie, 'session cookie must be issued on invitation acceptance');
+      const accJson = (await accRes.json()) as {
+        csrfToken: string;
+        user: {
+          id: string;
+          organizationId: string;
+          organizationName: string;
+          email: string;
+          displayName: string;
+          role: 'customer' | 'factory' | 'staff' | 'admin';
+          brandRole?: 'owner' | 'editor' | 'viewer';
+        };
+      };
+      return {
+        cookie,
+        csrf: accJson.csrfToken,
+        user: accJson.user,
+        headers: {
+          ...originHeaders,
+          Cookie: cookie,
+          'x-csrf-token': accJson.csrfToken,
+        },
+      };
+    };
+
+    // 2. Provision brand owner, brand editor, brand viewer (same org), and external factory account
+    const ownerInvite = await accountSvc.createInvitation(adminActor, {
+      email: 'owner@brand-rbac.test',
+      role: 'customer',
+      organizationName: 'Brand RBAC Studio',
+    });
+    const owner = await acceptInvite(ownerInvite.rawToken, 'Brand Owner', 'OwnerPass123!');
+    assert.equal(owner.user.brandRole, 'owner');
+
+    const ownerActor: ActorIdentity = {
+      userId: owner.user.id,
+      displayName: owner.user.displayName,
+      email: owner.user.email,
+      role: 'customer',
+      brandRole: 'owner',
+      organizationId: owner.user.organizationId,
+      organizationName: owner.user.organizationName,
+      isDevelopmentFixture: false,
+      isOrgOwner: true,
+      accountStatus: 'active',
+    };
+
+    const editorInvite = await accountSvc.createBrandTeamInvitation(ownerActor, {
+      email: 'editor@brand-rbac.test',
+      brandRole: 'editor',
+    });
+    const editor = await acceptInvite(editorInvite.rawToken, 'Brand Editor', 'EditorPass123!');
+    assert.equal(editor.user.brandRole, 'editor');
+
+    const viewerInvite = await accountSvc.createBrandTeamInvitation(ownerActor, {
+      email: 'viewer@brand-rbac.test',
+      brandRole: 'viewer',
+    });
+    const viewer = await acceptInvite(viewerInvite.rawToken, 'Brand Viewer', 'ViewerPass123!');
+    assert.equal(viewer.user.brandRole, 'viewer');
+
+    const factoryInvite = await accountSvc.createInvitation(adminActor, {
+      email: 'factory@partner-rbac.test',
+      role: 'factory',
+      organizationName: 'Partner Factory Co',
+    });
+    const factory = await acceptInvite(factoryInvite.rawToken, 'Factory Collaborator', 'FactoryPass123!');
+    assert.equal(factory.user.role, 'factory');
+
+    // 3. Owner creates a baseline POM record (HTTP 201)
+    const ownerCreateRes = await fetch(`${base}/api/v1/library/poms`, {
+      method: 'POST',
+      headers: owner.headers,
+      body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-RBAC-01', name: 'Owner Chest Spec' }) }),
+    });
+    assert.equal(ownerCreateRes.status, 201, 'Brand owner must be able to create library POM');
+    const { pom: ownerPom } = (await ownerCreateRes.json()) as { pom: LibraryPomRecord };
+    assert.equal(ownerPom.version, 1);
+    assert.equal(ownerPom.isArchived, false);
+
+    // 4. Viewer retains read-only access to GET /api/v1/library/poms and GET /api/v1/library/poms/:id
+    const viewerListRes = await fetch(`${base}/api/v1/library/poms`, {
+      headers: { Cookie: viewer.cookie },
+    });
+    assert.equal(viewerListRes.status, 200, 'Brand viewer must retain read access to POM list');
+    const viewerListJson = (await viewerListRes.json()) as { poms: LibraryPomRecord[] };
+    assert.equal(viewerListJson.poms.length, 1);
+    assert.equal(viewerListJson.poms[0].id, ownerPom.id);
+
+    const viewerGetRes = await fetch(`${base}/api/v1/library/poms/${ownerPom.id}`, {
+      headers: { Cookie: viewer.cookie },
+    });
+    assert.equal(viewerGetRes.status, 200, 'Brand viewer must retain read access to POM detail');
+
+    // 5. All 3 POM write endpoints + propagate return HTTP 403 for brand viewer
+    const viewerCreateRes = await fetch(`${base}/api/v1/library/poms`, {
+      method: 'POST',
+      headers: viewer.headers,
+      body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-VIEWER-01', name: 'Viewer Illegal POM' }) }),
+    });
+    assert.equal(viewerCreateRes.status, 403, 'Viewer POST /api/v1/library/poms must return 403');
+
+    const viewerUpdateRes = await fetch(`${base}/api/v1/library/poms/${ownerPom.id}`, {
+      method: 'PUT',
+      headers: viewer.headers,
+      body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-RBAC-01', name: 'Viewer Tampered Name' }) }),
+    });
+    assert.equal(viewerUpdateRes.status, 403, 'Viewer PUT /api/v1/library/poms/:id must return 403');
+
+    const viewerArchiveRes = await fetch(`${base}/api/v1/library/poms/${ownerPom.id}/archive`, {
+      method: 'POST',
+      headers: viewer.headers,
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(viewerArchiveRes.status, 403, 'Viewer POST /api/v1/library/poms/:id/archive must return 403');
+
+    const viewerPropagateRes = await fetch(`${base}/api/v1/library/items/${ownerPom.id}/propagate`, {
+      method: 'POST',
+      headers: viewer.headers,
+      body: JSON.stringify({ itemType: 'pom' }),
+    });
+    assert.equal(viewerPropagateRes.status, 403, 'Viewer POST /api/v1/library/items/:id/propagate must return 403');
+
+    // 6. All 3 POM write endpoints + propagate return HTTP 403 for factory user
+    const factoryCreateRes = await fetch(`${base}/api/v1/library/poms`, {
+      method: 'POST',
+      headers: factory.headers,
+      body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-FACTORY-01', name: 'Factory Illegal POM' }) }),
+    });
+    assert.equal(factoryCreateRes.status, 403, 'Factory POST /api/v1/library/poms must return 403');
+
+    const factoryUpdateRes = await fetch(`${base}/api/v1/library/poms/${ownerPom.id}`, {
+      method: 'PUT',
+      headers: factory.headers,
+      body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-RBAC-01', name: 'Factory Tampered Name' }) }),
+    });
+    assert.equal(factoryUpdateRes.status, 403, 'Factory PUT /api/v1/library/poms/:id must return 403');
+
+    const factoryArchiveRes = await fetch(`${base}/api/v1/library/poms/${ownerPom.id}/archive`, {
+      method: 'POST',
+      headers: factory.headers,
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(factoryArchiveRes.status, 403, 'Factory POST /api/v1/library/poms/:id/archive must return 403');
+
+    const factoryPropagateRes = await fetch(`${base}/api/v1/library/items/${ownerPom.id}/propagate`, {
+      method: 'POST',
+      headers: factory.headers,
+      body: JSON.stringify({ itemType: 'pom' }),
+    });
+    assert.equal(factoryPropagateRes.status, 403, 'Factory POST /api/v1/library/items/:id/propagate must return 403');
+
+    // 7. Anti-ID-probing: non-existent POM IDs still return 403 (not 404) for viewer and factory
+    for (const [label, session] of [
+      ['viewer', viewer],
+      ['factory', factory],
+    ] as const) {
+      const probeUpdate = await fetch(`${base}/api/v1/library/poms/libpom_does_not_exist`, {
+        method: 'PUT',
+        headers: session.headers,
+        body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-PROBE' }) }),
+      });
+      assert.equal(probeUpdate.status, 403, `${label} PUT on nonexistent POM must return 403, not 404`);
+
+      const probeArchive = await fetch(`${base}/api/v1/library/poms/libpom_does_not_exist/archive`, {
+        method: 'POST',
+        headers: session.headers,
+        body: JSON.stringify({ archived: true }),
+      });
+      assert.equal(probeArchive.status, 403, `${label} archive on nonexistent POM must return 403, not 404`);
+
+      const probePropagate = await fetch(`${base}/api/v1/library/items/libpom_does_not_exist/propagate`, {
+        method: 'POST',
+        headers: session.headers,
+        body: JSON.stringify({ itemType: 'pom' }),
+      });
+      assert.equal(probePropagate.status, 403, `${label} propagate on nonexistent POM must return 403, not 404`);
+    }
+
+    // 8. Verify owner's POM was untouched by any unauthorized attempts
+    const ownerCheckRes = await fetch(`${base}/api/v1/library/poms/${ownerPom.id}`, {
+      headers: { Cookie: owner.cookie },
+    });
+    assert.equal(ownerCheckRes.status, 200);
+    const { pom: ownerPomAfter } = (await ownerCheckRes.json()) as { pom: LibraryPomRecord };
+    assert.equal(ownerPomAfter.version, 1);
+    assert.equal(ownerPomAfter.name, 'Owner Chest Spec');
+    assert.equal(ownerPomAfter.isArchived, false);
+
+    // 9. Brand editor and brand owner can create, update, and archive POM records without regression
+    const editorCreateRes = await fetch(`${base}/api/v1/library/poms`, {
+      method: 'POST',
+      headers: editor.headers,
+      body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-ED-01', name: 'Editor Sleeve Length' }) }),
+    });
+    assert.equal(editorCreateRes.status, 201, 'Brand editor must be able to create library POM');
+    const { pom: editorPom } = (await editorCreateRes.json()) as { pom: LibraryPomRecord };
+
+    const editorUpdateRes = await fetch(`${base}/api/v1/library/poms/${editorPom.id}`, {
+      method: 'PUT',
+      headers: editor.headers,
+      body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-ED-01', name: 'Editor Sleeve Length v2' }) }),
+    });
+    assert.equal(editorUpdateRes.status, 200, 'Brand editor must be able to update library POM');
+    assert.equal(((await editorUpdateRes.json()) as { pom: LibraryPomRecord }).pom.version, 2);
+
+    const editorArchiveRes = await fetch(`${base}/api/v1/library/poms/${editorPom.id}/archive`, {
+      method: 'POST',
+      headers: editor.headers,
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(editorArchiveRes.status, 200, 'Brand editor must be able to archive library POM');
+    assert.equal(((await editorArchiveRes.json()) as { pom: LibraryPomRecord }).pom.isArchived, true);
+
+    const ownerUpdateRes = await fetch(`${base}/api/v1/library/poms/${ownerPom.id}`, {
+      method: 'PUT',
+      headers: owner.headers,
+      body: JSON.stringify({ spec: makePomSpec({ pomCode: 'POM-RBAC-01', name: 'Owner Chest Spec v2' }) }),
+    });
+    assert.equal(ownerUpdateRes.status, 200, 'Brand owner must be able to update library POM');
+    assert.equal(((await ownerUpdateRes.json()) as { pom: LibraryPomRecord }).pom.version, 2);
+
+    const ownerArchiveRes = await fetch(`${base}/api/v1/library/poms/${ownerPom.id}/archive`, {
+      method: 'POST',
+      headers: owner.headers,
+      body: JSON.stringify({ archived: true }),
+    });
+    assert.equal(ownerArchiveRes.status, 200, 'Brand owner must be able to archive library POM');
+    assert.equal(((await ownerArchiveRes.json()) as { pom: LibraryPomRecord }).pom.isArchived, true);
+
+    // 10. Inactive / suspended accounts are rejected with AuthorizationError at repository layer
+    for (const status of ['suspended', 'pending_activation'] as const) {
+      const inactiveOwner: ActorIdentity = { ...ownerActor, accountStatus: status };
+      await assert.rejects(
+        () => store.createLibraryPom(inactiveOwner, { spec: makePomSpec({ pomCode: 'POM-INACT' }) }),
+        AuthorizationError,
+      );
+      await assert.rejects(
+        () => store.updateLibraryPom(inactiveOwner, ownerPom.id, { spec: makePomSpec({ pomCode: 'POM-INACT' }) }),
+        AuthorizationError,
+      );
+      await assert.rejects(() => store.archiveLibraryPom(inactiveOwner, ownerPom.id, false), AuthorizationError);
+      await assert.rejects(
+        () => store.propagateLibraryItem(inactiveOwner, ownerPom.id, { itemType: 'pom' }),
+        AuthorizationError,
+      );
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
