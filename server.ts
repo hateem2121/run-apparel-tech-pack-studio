@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import compression from 'compression';
-import express, { type Express, type Request, type Response } from 'express';
+import express, { type Express, type Request, type RequestHandler, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { BrandCostingSheetSchema, CostingSheetSchema } from './src/domain/costingSchemas';
 import { buildBomCsv, buildPomCsv, buildTechPackExcelWorkbook } from './src/domain/excelExportEngine';
@@ -440,6 +440,48 @@ export function createTechPackExpressApp(options?: {
     },
   });
   app.use('/api/v1', apiRateLimiter);
+
+  const rawBinaryUploadParser = express.raw({
+    type: 'application/octet-stream',
+    limit: '25mb',
+  });
+  const parseRawBinaryUpload: RequestHandler = (req, res, next) => {
+    rawBinaryUploadParser(req, res, (err) => {
+      if (!err) {
+        next();
+        return;
+      }
+      const status =
+        (err as { status?: number; statusCode?: number }).status ?? (err as { statusCode?: number }).statusCode;
+      const type = (err as { type?: string }).type;
+      if (status === 413 || type === 'entity.too.large') {
+        res.status(413).json({
+          error: 'Uploaded file exceeds the 25 MB limit.',
+          code: 'PAYLOAD_TOO_LARGE',
+        });
+        return;
+      }
+      next(err);
+    });
+  };
+
+  const decodeUploadHeader = (req: Request, headerName: string): string | undefined => {
+    const raw = req.header(headerName);
+    if (raw === undefined) return undefined;
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      throw new Error(`Invalid URL encoding in ${headerName} header.`);
+    }
+  };
+
+  const parseOptionalBooleanHeader = (raw: string | undefined, defaultValue: boolean): boolean => {
+    if (raw === undefined || raw === '') return defaultValue;
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === 'false' || normalized === '0') return false;
+    if (normalized === 'true' || normalized === '1') return true;
+    return defaultValue;
+  };
 
   const apiRoute =
     (handler: (req: Request<Record<string, string>>, res: Response) => Promise<void> | void) =>
@@ -1580,7 +1622,30 @@ export function createTechPackExpressApp(options?: {
   // Upload Project Asset
   app.post(
     '/api/v1/projects/:id/assets',
+    parseRawBinaryUpload,
     authedRoute(async (req, res, actor) => {
+      if (Buffer.isBuffer(req.body)) {
+        const fileName = decodeUploadHeader(req, 'x-file-name') ?? '';
+        const mimeType = decodeUploadHeader(req, 'x-file-mime-type') ?? '';
+        const rawCategory = decodeUploadHeader(req, 'x-asset-category');
+        const assetCategory = rawCategory
+          ? (rawCategory as Parameters<ProjectAssetStorageService['uploadProjectAsset']>[1]['assetCategory'])
+          : undefined;
+        const isSubmissionShared = parseOptionalBooleanHeader(decodeUploadHeader(req, 'x-submission-shared'), true);
+
+        const asset = await activeAssetSvc.uploadProjectAsset(actor, {
+          projectId: req.params.id,
+          fileName,
+          mimeType,
+          contentBuffer: req.body,
+          assetCategory,
+          isSubmissionShared,
+        });
+
+        res.status(201).json({ asset });
+        return;
+      }
+
       const { fileName, mimeType, contentBase64OrUtf8, encoding, assetCategory, isSubmissionShared } = req.body ?? {};
 
       const asset = await activeAssetSvc.uploadProjectAsset(actor, {
@@ -1985,16 +2050,29 @@ export function createTechPackExpressApp(options?: {
   // Inspect an uploaded spreadsheet/document during onboarding to prefill draft pack identity
   app.post(
     '/api/v1/imports/inspect-onboarding',
+    parseRawBinaryUpload,
     authedRoute(async (req, res, actor) => {
       if (actor.role === 'factory') {
         throw new AuthorizationError('Factory users cannot create new tech packs from imports.');
       }
-      const { fileName, mimeType, contentBase64OrUtf8, encoding } = req.body ?? {};
-      const enc = encoding === 'utf8' ? 'utf8' : 'base64';
-      const rawBuffer =
-        enc === 'utf8'
-          ? Buffer.from(String(contentBase64OrUtf8 ?? ''), 'utf8')
-          : Buffer.from(String(contentBase64OrUtf8 ?? ''), 'base64');
+      const isBinary = Buffer.isBuffer(req.body);
+      let fileName = '';
+      let mimeType = '';
+      let rawBuffer: Buffer;
+      if (isBinary) {
+        fileName = decodeUploadHeader(req, 'x-file-name') ?? '';
+        mimeType = decodeUploadHeader(req, 'x-file-mime-type') ?? '';
+        rawBuffer = req.body;
+      } else {
+        const { fileName: bodyFileName, mimeType: bodyMimeType, contentBase64OrUtf8, encoding } = req.body ?? {};
+        fileName = String(bodyFileName ?? '');
+        mimeType = String(bodyMimeType ?? '');
+        const enc = encoding === 'utf8' ? 'utf8' : 'base64';
+        rawBuffer =
+          enc === 'utf8'
+            ? Buffer.from(String(contentBase64OrUtf8 ?? ''), 'utf8')
+            : Buffer.from(String(contentBase64OrUtf8 ?? ''), 'base64');
+      }
       if (rawBuffer.byteLength > MAX_IMPORT_FILE_BYTES) {
         throw new Error(`Uploaded file exceeds the ${Math.round(MAX_IMPORT_FILE_BYTES / (1024 * 1024))} MB limit.`);
       }
@@ -2002,8 +2080,8 @@ export function createTechPackExpressApp(options?: {
         importSessionId: `onboard_${Date.now()}`,
         projectId: 'onboarding_draft',
         sourceAssetId: 'onboarding_draft',
-        fileName: String(fileName ?? ''),
-        mimeType: String(mimeType ?? ''),
+        fileName,
+        mimeType,
         buffer: rawBuffer,
       });
       const inspection = inspectOnboardingImportDocument(parsedDoc);
@@ -2014,19 +2092,53 @@ export function createTechPackExpressApp(options?: {
   // Upload & Parse Source Document for Import Session
   app.post(
     '/api/v1/projects/:id/imports/upload-and-parse',
+    parseRawBinaryUpload,
     authedRoute(async (req, res, actor) => {
       const projectId = req.params.id;
       const project = await activeStore.getProjectById(actor, projectId);
       if (!identityAccessService.canUploadProjectAsset(actor, project)) {
         throw new AuthorizationError('You do not have permission to import documents into this project.');
       }
-      const { fileName, mimeType, contentBase64OrUtf8, encoding, headerRowIndex, assetCategory } = req.body ?? {};
+      const isBinary = Buffer.isBuffer(req.body);
+      let fileName = '';
+      let mimeType = '';
+      let rawBuffer: Buffer;
+      let headerRowIndex: number | undefined;
+      let assetCategory: Parameters<ProjectAssetStorageService['uploadProjectAsset']>[1]['assetCategory'];
+      let enc: 'utf8' | 'base64' = 'base64';
+      let contentBase64OrUtf8 = '';
 
-      const enc = encoding === 'utf8' ? 'utf8' : 'base64';
-      const rawBuffer =
-        enc === 'utf8'
-          ? Buffer.from(String(contentBase64OrUtf8 ?? ''), 'utf8')
-          : Buffer.from(String(contentBase64OrUtf8 ?? ''), 'base64');
+      if (isBinary) {
+        fileName = decodeUploadHeader(req, 'x-file-name') ?? '';
+        mimeType = decodeUploadHeader(req, 'x-file-mime-type') ?? '';
+        rawBuffer = req.body;
+        const rawHeaderRow = decodeUploadHeader(req, 'x-header-row-index');
+        if (rawHeaderRow !== undefined && rawHeaderRow !== '') {
+          const parsedRow = Number(rawHeaderRow);
+          if (Number.isFinite(parsedRow)) {
+            headerRowIndex = parsedRow;
+          }
+        }
+        const rawCategory = decodeUploadHeader(req, 'x-asset-category');
+        if (rawCategory) {
+          assetCategory = rawCategory as Parameters<
+            ProjectAssetStorageService['uploadProjectAsset']
+          >[1]['assetCategory'];
+        }
+      } else {
+        const body = req.body ?? {};
+        fileName = String(body.fileName ?? '');
+        mimeType = String(body.mimeType ?? '');
+        contentBase64OrUtf8 = String(body.contentBase64OrUtf8 ?? '');
+        enc = body.encoding === 'utf8' ? 'utf8' : 'base64';
+        rawBuffer =
+          enc === 'utf8' ? Buffer.from(contentBase64OrUtf8, 'utf8') : Buffer.from(contentBase64OrUtf8, 'base64');
+        headerRowIndex =
+          typeof body.headerRowIndex === 'number' && Number.isFinite(body.headerRowIndex)
+            ? body.headerRowIndex
+            : undefined;
+        assetCategory = body.assetCategory;
+      }
 
       // Read the file before creating an attachment for the submission picker.
       const importSessionId = `impsess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -2034,30 +2146,43 @@ export function createTechPackExpressApp(options?: {
         importSessionId,
         projectId,
         sourceAssetId: importSessionId,
-        fileName: String(fileName ?? ''),
-        mimeType: String(mimeType ?? ''),
+        fileName,
+        mimeType,
         buffer: rawBuffer,
-        headerRowIndex:
-          typeof headerRowIndex === 'number' && Number.isFinite(headerRowIndex) ? headerRowIndex : undefined,
+        headerRowIndex,
       });
 
-      const asset = await activeAssetSvc.uploadProjectAsset(actor, {
-        projectId,
-        fileName: String(fileName ?? ''),
-        mimeType: parsedDoc.mimeType,
-        contentBase64OrUtf8: String(contentBase64OrUtf8 ?? ''),
-        encoding: enc,
-        assetCategory:
-          assetCategory ??
-          (parsedDoc.detectedFormat === 'svg'
-            ? 'technical_drawing'
-            : parsedDoc.detectedFormat === 'raster_image'
-              ? 'reference_image'
-              : parsedDoc.detectedFormat === 'cad_reference_only'
-                ? 'pattern_cad'
-                : 'specification_doc'),
-        isSubmissionShared: true,
-      });
+      const resolvedCategory =
+        assetCategory ??
+        (parsedDoc.detectedFormat === 'svg'
+          ? 'technical_drawing'
+          : parsedDoc.detectedFormat === 'raster_image'
+            ? 'reference_image'
+            : parsedDoc.detectedFormat === 'cad_reference_only'
+              ? 'pattern_cad'
+              : 'specification_doc');
+
+      const asset = await activeAssetSvc.uploadProjectAsset(
+        actor,
+        isBinary
+          ? {
+              projectId,
+              fileName,
+              mimeType: parsedDoc.mimeType,
+              contentBuffer: rawBuffer,
+              assetCategory: resolvedCategory,
+              isSubmissionShared: true,
+            }
+          : {
+              projectId,
+              fileName,
+              mimeType: parsedDoc.mimeType,
+              contentBase64OrUtf8,
+              encoding: enc,
+              assetCategory: resolvedCategory,
+              isSubmissionShared: true,
+            },
+      );
 
       const saved = await activeStore.saveImportSession(actor, projectId, { ...parsedDoc, sourceAssetId: asset.id });
       res.status(201).json({
@@ -2664,7 +2789,21 @@ export function createTechPackExpressApp(options?: {
 
   app.post(
     '/api/v1/library/poms/htm-assets',
+    parseRawBinaryUpload,
     authedRoute(async (req, res, actor) => {
+      if (Buffer.isBuffer(req.body)) {
+        const fileName = decodeUploadHeader(req, 'x-file-name') ?? '';
+        const mimeType = decodeUploadHeader(req, 'x-file-mime-type') ?? '';
+        const asset = await activeAssetSvc.uploadLibraryAsset(actor, {
+          fileName,
+          mimeType,
+          contentBuffer: req.body,
+          assetKind: 'htm_sketch',
+        });
+        res.status(201).json({ asset });
+        return;
+      }
+
       const { fileName, mimeType, contentBase64OrUtf8, encoding } = req.body ?? {};
       const asset = await activeAssetSvc.uploadLibraryAsset(actor, {
         fileName: String(fileName ?? ''),

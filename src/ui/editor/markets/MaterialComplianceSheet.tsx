@@ -25,7 +25,7 @@ import {
 import { COUNTRY_NAMES } from '../../../domain/labelSheetEngine';
 import type { MaterialSpec, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
-import { blobToBase64 } from '../../../services/browserUpload';
+import { resolveUploadMimeType } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { DecimalField } from '../../components/DecimalField';
 import { FileUploadButton } from '../../components/FileUploadButton';
@@ -84,10 +84,9 @@ export function MaterialComplianceSheet({
     setUploadStatus(`Uploading ${file.name}…`);
     try {
       const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
+        file,
         fileName: file.name,
-        mimeType: file.type || 'application/pdf',
-        contentBase64OrUtf8: await blobToBase64(file),
-        encoding: 'base64',
+        mimeType: file.type || resolveUploadMimeType(file),
         assetCategory: 'specification_doc',
         isSubmissionShared: true,
       });

@@ -44,7 +44,7 @@ export interface FormatCapabilityMatrixEntry {
   truthfulLimitationNote: string;
 }
 
-export const MAX_IMPORT_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMPORT_FILE_BYTES = 25 * 1024 * 1024;
 
 export const IMPORT_FORMAT_CAPABILITY_MATRIX: Record<ImportFileFormat, FormatCapabilityMatrixEntry> = {
   csv: {

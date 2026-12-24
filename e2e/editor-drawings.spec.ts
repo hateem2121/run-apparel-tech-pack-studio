@@ -113,7 +113,7 @@ test('a pin added by keyboard alone (no drag) links to a measurement and saves',
   await expect(page.getByTestId('drawings-step')).toContainText(pom.pomCode);
 
   // Plain-English files wording
-  await expect(page.getByTestId('drawings-step')).toContainText('PDF, PNG, JPG or SVG, up to 5 MB');
+  await expect(page.getByTestId('drawings-step')).toContainText('PDF, PNG, JPG, SVG or CAD, up to 25 MB');
 
   await page.keyboard.press('ControlOrMeta+s');
   await expect

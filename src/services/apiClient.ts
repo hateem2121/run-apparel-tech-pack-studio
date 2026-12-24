@@ -241,6 +241,32 @@ function buildExportSourceQuery(source?: { sourceType?: PdfExportSourceType; sou
   return qs ? `?${qs}` : '';
 }
 
+const BINARY_UPLOAD_TIMEOUT_MS = 60_000;
+
+function buildBinaryUploadHeaders(meta: {
+  fileName: string;
+  mimeType: string;
+  assetCategory?: ProjectAssetCategory;
+  isSubmissionShared?: boolean;
+  headerRowIndex?: number;
+}): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/octet-stream',
+    'x-file-name': encodeURIComponent(meta.fileName),
+    'x-file-mime-type': encodeURIComponent(meta.mimeType),
+  };
+  if (meta.assetCategory) {
+    headers['x-asset-category'] = encodeURIComponent(meta.assetCategory);
+  }
+  if (meta.isSubmissionShared !== undefined) {
+    headers['x-submission-shared'] = String(meta.isSubmissionShared);
+  }
+  if (meta.headerRowIndex !== undefined && Number.isFinite(meta.headerRowIndex)) {
+    headers['x-header-row-index'] = String(meta.headerRowIndex);
+  }
+  return headers;
+}
+
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const {
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
@@ -1026,16 +1052,38 @@ export const techPackApiClient = {
 
   uploadProjectAsset(
     projectId: string,
-    input: {
-      fileName: string;
-      mimeType: string;
-      contentBase64OrUtf8: string;
-      encoding?: 'base64' | 'utf8';
-      assetCategory?: ProjectAssetCategory;
-      isSubmissionShared?: boolean;
-    },
+    input:
+      | {
+          file: Blob;
+          fileName: string;
+          mimeType: string;
+          assetCategory?: ProjectAssetCategory;
+          isSubmissionShared?: boolean;
+        }
+      | {
+          fileName: string;
+          mimeType: string;
+          contentBase64OrUtf8: string;
+          encoding?: 'base64' | 'utf8';
+          assetCategory?: ProjectAssetCategory;
+          isSubmissionShared?: boolean;
+        },
   ) {
-    return apiRequest<{ asset: ProjectAssetRecord }>(`/api/v1/projects/${encodeURIComponent(projectId)}/assets`, {
+    const url = `/api/v1/projects/${encodeURIComponent(projectId)}/assets`;
+    if ('file' in input) {
+      return apiRequest<{ asset: ProjectAssetRecord }>(url, {
+        method: 'POST',
+        body: input.file,
+        headers: buildBinaryUploadHeaders({
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+          assetCategory: input.assetCategory,
+          isSubmissionShared: input.isSubmissionShared,
+        }),
+        timeoutMs: BINARY_UPLOAD_TIMEOUT_MS,
+      });
+    }
+    return apiRequest<{ asset: ProjectAssetRecord }>(url, {
       method: 'POST',
       body: JSON.stringify(input),
     });
@@ -1267,12 +1315,31 @@ export const techPackApiClient = {
     );
   },
 
-  inspectOnboardingImport(input: {
-    fileName: string;
-    mimeType: string;
-    contentBase64OrUtf8: string;
-    encoding?: 'base64' | 'utf8';
-  }) {
+  inspectOnboardingImport(
+    input:
+      | {
+          file: Blob;
+          fileName: string;
+          mimeType: string;
+        }
+      | {
+          fileName: string;
+          mimeType: string;
+          contentBase64OrUtf8: string;
+          encoding?: 'base64' | 'utf8';
+        },
+  ) {
+    if ('file' in input) {
+      return apiRequest<{ inspection: OnboardingImportInspection }>('/api/v1/imports/inspect-onboarding', {
+        method: 'POST',
+        body: input.file,
+        headers: buildBinaryUploadHeaders({
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+        }),
+        timeoutMs: BINARY_UPLOAD_TIMEOUT_MS,
+      });
+    }
     return apiRequest<{ inspection: OnboardingImportInspection }>('/api/v1/imports/inspect-onboarding', {
       method: 'POST',
       body: JSON.stringify(input),
@@ -1281,15 +1348,44 @@ export const techPackApiClient = {
 
   uploadAndParseImportDocument(
     projectId: string,
-    input: {
-      fileName: string;
-      mimeType: string;
-      contentBase64OrUtf8: string;
-      encoding?: 'base64' | 'utf8';
-      headerRowIndex?: number;
-      assetCategory?: ProjectAssetCategory;
-    },
+    input:
+      | {
+          file: Blob;
+          fileName: string;
+          mimeType: string;
+          headerRowIndex?: number;
+          assetCategory?: ProjectAssetCategory;
+        }
+      | {
+          fileName: string;
+          mimeType: string;
+          contentBase64OrUtf8: string;
+          encoding?: 'base64' | 'utf8';
+          headerRowIndex?: number;
+          assetCategory?: ProjectAssetCategory;
+        },
   ) {
+    const url = `/api/v1/projects/${encodeURIComponent(projectId)}/imports/upload-and-parse`;
+    if ('file' in input) {
+      return apiRequest<{
+        asset: ProjectAssetRecord;
+        parsedDoc: ParsedImportDocument;
+        suggestedMapping: ImportMappingConfiguration;
+        suggestedBatchMappings: SuggestedWorkbookSheetMapping[];
+        previouslyImportedSameFileCount: number;
+        previouslyImportedSheetNames: string[];
+      }>(url, {
+        method: 'POST',
+        body: input.file,
+        headers: buildBinaryUploadHeaders({
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+          headerRowIndex: input.headerRowIndex,
+          assetCategory: input.assetCategory,
+        }),
+        timeoutMs: BINARY_UPLOAD_TIMEOUT_MS,
+      });
+    }
     return apiRequest<{
       asset: ProjectAssetRecord;
       parsedDoc: ParsedImportDocument;
@@ -1297,7 +1393,7 @@ export const techPackApiClient = {
       suggestedBatchMappings: SuggestedWorkbookSheetMapping[];
       previouslyImportedSameFileCount: number;
       previouslyImportedSheetNames: string[];
-    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/imports/upload-and-parse`, {
+    }>(url, {
       method: 'POST',
       body: JSON.stringify(input),
     });
@@ -1916,12 +2012,31 @@ export const techPackApiClient = {
     });
   },
 
-  uploadLibraryHtmAsset(input: {
-    fileName: string;
-    mimeType: string;
-    contentBase64OrUtf8: string;
-    encoding?: 'base64' | 'utf8';
-  }) {
+  uploadLibraryHtmAsset(
+    input:
+      | {
+          file: Blob;
+          fileName: string;
+          mimeType: string;
+        }
+      | {
+          fileName: string;
+          mimeType: string;
+          contentBase64OrUtf8: string;
+          encoding?: 'base64' | 'utf8';
+        },
+  ) {
+    if ('file' in input) {
+      return apiRequest<{ asset: LibraryAssetRecord }>('/api/v1/library/poms/htm-assets', {
+        method: 'POST',
+        body: input.file,
+        headers: buildBinaryUploadHeaders({
+          fileName: input.fileName,
+          mimeType: input.mimeType,
+        }),
+        timeoutMs: BINARY_UPLOAD_TIMEOUT_MS,
+      });
+    }
     return apiRequest<{ asset: LibraryAssetRecord }>('/api/v1/library/poms/htm-assets', {
       method: 'POST',
       body: JSON.stringify(input),

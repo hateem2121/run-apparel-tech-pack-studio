@@ -2,7 +2,7 @@ import { FileText, ImagePlus, Trash2, ZoomIn } from 'lucide-react';
 import { type DragEvent, lazy, Suspense, useRef, useState } from 'react';
 import type { ProjectAssetCategory } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
-import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';
+import { MAX_FILE_BYTES, resolveUploadMimeType } from '../../services/browserUpload';
 import { Button } from './Button';
 import { SkeletonModalOverlay } from './Skeleton';
 
@@ -21,7 +21,7 @@ export type MediaAttachmentStripProps = {
 };
 
 const DEFAULT_ACCEPT =
-  'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,.ai,.eps,.dst,.emb,.pes,.psd,.tiff,.tif';
+  'image/png,image/jpeg,image/webp,image/svg+xml,application/pdf,.ai,.eps,.dst,.emb,.pes,.psd,.tiff,.tif,.dxf,.rul';
 
 /**
  * Reusable inline media strip (drag-drop / click upload, live thumbnails, lightbox zoom, safe remove).
@@ -56,19 +56,16 @@ export function MediaAttachmentStrip({
     const failures: string[] = [];
     try {
       for (const file of list) {
-        if (file.size > 5 * 1024 * 1024) {
-          failures.push(`"${file.name}" exceeds the 5 MB limit.`);
+        if (file.size > MAX_FILE_BYTES) {
+          failures.push(`"${file.name}" exceeds the 25 MB limit.`);
           continue;
         }
         try {
           const mimeType = resolveUploadMimeType(file);
-          const isSvg = mimeType === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
-          const content = isSvg ? await file.text() : await blobToBase64(file);
           const { asset } = await techPackApiClient.uploadProjectAsset(projectId, {
+            file,
             fileName: file.name,
             mimeType,
-            contentBase64OrUtf8: content,
-            encoding: isSvg ? 'utf8' : 'base64',
             assetCategory: category,
             isSubmissionShared: true,
           });
@@ -140,7 +137,7 @@ export function MediaAttachmentStrip({
           }`}
         >
           <span>Drag and drop images or files here, or click to browse</span>
-          <span className="text-label">PNG, JPG, WebP, SVG, PDF, AI, EPS, DST, EMB, PSD (up to 5 MB)</span>
+          <span className="text-label">PNG, JPG, WebP, SVG, PDF, AI, EPS, DST, EMB, PSD, DXF, RUL (up to 25 MB)</span>
         </button>
       )}
 

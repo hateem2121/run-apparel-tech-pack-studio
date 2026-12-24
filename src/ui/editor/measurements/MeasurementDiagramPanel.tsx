@@ -2,7 +2,7 @@ import { Camera, Crosshair, Trash2 } from 'lucide-react';
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointOfMeasure, TechPackProject } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
-import { blobToBase64 } from '../../../services/browserUpload';
+import { resolveUploadMimeType } from '../../../services/browserUpload';
 import {
   getCategoryDiagramSpec,
   mapDiagramPointToArtboard,
@@ -160,10 +160,9 @@ export function MeasurementDiagramPanel({
     setUploadError(null);
     try {
       const { asset } = await techPackApiClient.uploadProjectAsset(project.id, {
+        file,
         fileName: file.name,
-        mimeType: file.type || 'image/png',
-        contentBase64OrUtf8: await blobToBase64(file),
-        encoding: 'base64',
+        mimeType: resolveUploadMimeType(file),
         assetCategory: 'technical_drawing',
         isSubmissionShared: true,
       });

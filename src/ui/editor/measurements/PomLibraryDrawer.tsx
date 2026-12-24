@@ -26,7 +26,7 @@ import {
   type TechPackProject,
 } from '../../../domain/schemas';
 import { techPackApiClient } from '../../../services/apiClient';
-import { blobToBase64 } from '../../../services/browserUpload';
+import { resolveUploadMimeType } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { SearchField } from '../../components/SearchField';
 import { Select, SelectItem } from '../../components/Select';
@@ -343,10 +343,9 @@ export function PomLibraryDrawer({
     setError(null);
     try {
       const { asset } = await techPackApiClient.uploadLibraryHtmAsset({
+        file,
         fileName: file.name,
-        mimeType: file.type || 'image/png',
-        contentBase64OrUtf8: await blobToBase64(file),
-        encoding: 'base64',
+        mimeType: resolveUploadMimeType(file),
       });
       setDraft((d) => ({
         ...d,

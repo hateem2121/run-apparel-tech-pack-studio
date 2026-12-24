@@ -6,6 +6,7 @@ import { PRODUCT_CATEGORY_CATALOG } from '../../domain/categories';
 import { MAX_IMPORT_FILE_BYTES, type OnboardingImportInspection } from '../../domain/importSchemas';
 import type { MeasurementUnit, ProductCategoryId } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
+import { resolveUploadMimeType } from '../../services/browserUpload';
 import type { CreateProjectInput } from '../../services/contracts';
 import { Button } from '../components/Button';
 import { Dialog } from '../components/Dialog';
@@ -17,8 +18,9 @@ import { HOME, KIND_NAMES, NEW_PACK } from '../copy/terms';
 export type OnboardingImportFilePayload = {
   fileName: string;
   mimeType: string;
-  contentBase64OrUtf8: string;
-  encoding: 'base64' | 'utf8';
+  file?: File;
+  contentBase64OrUtf8?: string;
+  encoding?: 'base64' | 'utf8';
 };
 
 export type PendingOnboardingImportFile = OnboardingImportFilePayload & {
@@ -33,19 +35,6 @@ export type ImportNewPackDialogProps = {
 };
 
 const ACCEPT_EXTENSIONS = '.xlsx,.xls,.csv,.tsv,.pdf,.svg,.png,.jpg,.jpeg,.webp,.runpack.json,.json';
-
-function readFileAsBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const comma = result.indexOf(',');
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('Could not read the selected file.'));
-    reader.readAsDataURL(file);
-  });
-}
 
 function defaultStyleNameFromFilename(fileName: string): string {
   const stem = fileName
@@ -148,22 +137,18 @@ function ImportNewPackBody({
 
     setIsInspecting(true);
     try {
-      const isTextFile = lower.endsWith('.csv') || lower.endsWith('.tsv') || lower.endsWith('.svg');
-      const payload: OnboardingImportFilePayload = isTextFile
-        ? {
-            fileName: file.name,
-            mimeType: file.type || (lower.endsWith('.svg') ? 'image/svg+xml' : 'text/csv'),
-            contentBase64OrUtf8: await file.text(),
-            encoding: 'utf8',
-          }
-        : {
-            fileName: file.name,
-            mimeType: file.type || 'application/octet-stream',
-            contentBase64OrUtf8: await readFileAsBase64(file),
-            encoding: 'base64',
-          };
+      const mimeType = resolveUploadMimeType(file);
+      const payload: OnboardingImportFilePayload = {
+        fileName: file.name,
+        mimeType,
+        file,
+      };
 
-      const { inspection: result } = await techPackApiClient.inspectOnboardingImport(payload);
+      const { inspection: result } = await techPackApiClient.inspectOnboardingImport({
+        file,
+        fileName: file.name,
+        mimeType,
+      });
       setFilePayload(payload);
       setInspection(result);
       setStyleName(result.suggestedStyleName || defaultStyleNameFromFilename(file.name));
@@ -256,7 +241,7 @@ function ImportNewPackBody({
                       : sheetCount === 1
                         ? `1 table found (${inspection.sheets[0]?.sheetName ?? 'Sheet 1'})`
                         : `Ready to import (${inspection.detectedFormat.toUpperCase()})`
-                    : 'Excel (.xlsx), CSV, TSV, PDF, SVG, or .runpack.json backup (up to 5 MB).'}
+                    : 'Excel (.xlsx), CSV, TSV, PDF, SVG, or .runpack.json backup (up to 25 MB).'}
               </p>
             </div>
           </div>

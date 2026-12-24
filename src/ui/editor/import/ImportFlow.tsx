@@ -29,6 +29,7 @@ import type { ValidationReadinessReport } from '../../../domain/validationEngine
 import { ApiRequestError, techPackApiClient } from '../../../services/apiClient';
 import { backupRestoreService } from '../../../services/backupService';
 import { downloadBase64File } from '../../../services/browserDownload';
+import { resolveUploadMimeType } from '../../../services/browserUpload';
 import { Button } from '../../components/Button';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { ResponsiveDialog } from '../../components/ResponsiveDialog';
@@ -69,8 +70,9 @@ export type ImportFlowProps = {
   initialFilePayload?: {
     fileName: string;
     mimeType: string;
-    contentBase64OrUtf8: string;
-    encoding: 'utf8' | 'base64';
+    file?: File;
+    contentBase64OrUtf8?: string;
+    encoding?: 'utf8' | 'base64';
   };
   onConsumeInitialFile?: () => void;
   onProjectUpdated(
@@ -277,8 +279,9 @@ function ImportSteps({
   const ingestPayload = async (params: {
     fileName: string;
     mimeType: string;
-    contentBase64OrUtf8: string;
-    encoding: 'utf8' | 'base64';
+    file?: File;
+    contentBase64OrUtf8?: string;
+    encoding?: 'utf8' | 'base64';
     localFile?: File;
   }) => {
     setLoading(true);
@@ -289,20 +292,28 @@ function ImportSteps({
     setCommittedSheets([]);
 
     try {
-      const res = await techPackApiClient.uploadAndParseImportDocument(project.id, {
-        fileName: params.fileName,
-        mimeType: params.mimeType,
-        contentBase64OrUtf8: params.contentBase64OrUtf8,
-        encoding: params.encoding,
-      });
+      const uploadFile = params.file ?? params.localFile;
+      const res = await techPackApiClient.uploadAndParseImportDocument(
+        project.id,
+        uploadFile
+          ? {
+              file: uploadFile,
+              fileName: params.fileName,
+              mimeType: params.mimeType,
+            }
+          : {
+              fileName: params.fileName,
+              mimeType: params.mimeType,
+              contentBase64OrUtf8: params.contentBase64OrUtf8 ?? '',
+              encoding: params.encoding ?? 'base64',
+            },
+      );
       setUploadedAsset(res.asset);
       setParsedDoc(res.parsedDoc);
       setPendingBackup(null);
       setRestoredPackName('');
       setRasterPreview(
-        res.parsedDoc.detectedFormat === 'raster_image' && params.localFile
-          ? URL.createObjectURL(params.localFile)
-          : '',
+        res.parsedDoc.detectedFormat === 'raster_image' && uploadFile ? URL.createObjectURL(uploadFile) : '',
       );
       setScanPage(
         res.parsedDoc.pdfPages.find((page) => page.requiresOcrForText || page.needsTableReview)?.pageNumber ?? 1,
@@ -357,7 +368,8 @@ function ImportSteps({
 
   useEffect(() => {
     if (!initialFilePayload) return;
-    const key = `${project.id}:${initialFilePayload.fileName}:${initialFilePayload.contentBase64OrUtf8.length}`;
+    const sizeKey = initialFilePayload.file?.size ?? initialFilePayload.contentBase64OrUtf8?.length ?? 0;
+    const key = `${project.id}:${initialFilePayload.fileName}:${sizeKey}`;
     if (consumedInitialFileRef.current === key) return;
     consumedInitialFileRef.current = key;
     void ingestPayloadRef.current(initialFilePayload).then((ok) => {
@@ -410,24 +422,12 @@ function ImportSteps({
       return;
     }
 
-    const reader = new FileReader();
-    reader.onerror = () => {
-      setLoading(false);
-      setStatusMessage(null);
-      setErrorMessage(IMPORT_FLOW.fileUnreadable);
-    };
-    reader.onload = async () => {
-      const dataUrl = String(reader.result ?? '');
-      const idx = dataUrl.indexOf('base64,');
-      await ingestPayload({
-        fileName: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        contentBase64OrUtf8: idx >= 0 ? dataUrl.slice(idx + 7) : '',
-        encoding: 'base64',
-        localFile: file,
-      });
-    };
-    reader.readAsDataURL(file);
+    await ingestPayload({
+      fileName: file.name,
+      mimeType: resolveUploadMimeType(file),
+      file,
+      localFile: file,
+    });
   };
 
   const restoreBackup = async () => {
@@ -904,7 +904,7 @@ function ImportSteps({
               {sourceFileName && <StatusChip tone="done">{sourceFileName}</StatusChip>}
             </div>
             <p className="text-label text-muted">
-              Maximum file size 5 MB. Imported values stay marked until you check them.
+              Maximum file size 25 MB. Imported values stay marked until you check them.
             </p>
           </div>
 
