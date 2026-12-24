@@ -1,10 +1,12 @@
 import { FileText, ImagePlus, Trash2, ZoomIn } from 'lucide-react';
-import { type DragEvent, useRef, useState } from 'react';
+import { type DragEvent, lazy, Suspense, useRef, useState } from 'react';
 import type { ProjectAssetCategory } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import { blobToBase64, resolveUploadMimeType } from '../../services/browserUpload';
 import { Button } from './Button';
-import { Dialog } from './Dialog';
+import { SkeletonModalOverlay } from './Skeleton';
+
+const LazyDialog = lazy(() => import('./Dialog').then((module) => ({ default: module.Dialog })));
 
 export type MediaAttachmentStripProps = {
   projectId: string;
@@ -203,41 +205,41 @@ export function MediaAttachmentStrip({
         </p>
       )}
 
-      <Dialog
-        title={label}
-        isOpen={lightboxAssetId !== null}
-        isDismissable
-        onOpenChange={(open) => {
-          if (!open) setLightboxAssetId(null);
-        }}
-      >
-        {(close) => (
-          <div className="flex flex-col gap-4">
-            {lightboxAssetId && (
-              <img
-                src={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
-                alt={label}
-                className="max-h-[70vh] w-full rounded-card bg-wash object-contain"
-              />
+      {lightboxAssetId !== null && (
+        <Suspense fallback={<SkeletonModalOverlay label="Opening image preview…" />}>
+          <LazyDialog
+            title={label}
+            isOpen
+            isDismissable
+            onOpenChange={(open) => {
+              if (!open) setLightboxAssetId(null);
+            }}
+          >
+            {(close) => (
+              <div className="flex flex-col gap-4">
+                <img
+                  src={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
+                  alt={label}
+                  className="max-h-[70vh] w-full rounded-card bg-wash object-contain"
+                />
+                <div className="flex justify-between gap-2">
+                  <a
+                    href={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-label font-semibold text-text"
+                  >
+                    Download original
+                  </a>
+                  <Button variant="primary" onPress={close}>
+                    Close
+                  </Button>
+                </div>
+              </div>
             )}
-            <div className="flex justify-between gap-2">
-              {lightboxAssetId && (
-                <a
-                  href={`/api/v1/assets/${encodeURIComponent(lightboxAssetId)}/download`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex min-h-11 items-center rounded-button border border-line-control bg-raised px-4 text-label font-semibold text-text"
-                >
-                  Download original
-                </a>
-              )}
-              <Button variant="primary" onPress={close}>
-                Close
-              </Button>
-            </div>
-          </div>
-        )}
-      </Dialog>
+          </LazyDialog>
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
-import { Languages, Redo2, Undo2 } from 'lucide-react';
+import { Redo2, Undo2 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FactoryComment } from '../domain/factoryCommentSchemas';
-import { PORTAL_LANGUAGES, type PortalLanguageCode } from '../domain/factoryTranslation';
+import type { PortalLanguageCode } from '../domain/factoryTranslation';
 import type { DraftConflict } from '../domain/mergeProjectDraft';
 import { hasMixedPomUnits, IMPORTED_EXTRA_FIELDS_SECTION_ID } from '../domain/projectHelpers';
 import type {
@@ -25,7 +25,6 @@ import type { ActorIdentity } from '../services/contracts';
 import type { BufferedDraftEnvelope } from '../services/draftRecoveryService';
 import { AppErrorBoundary } from '../ui/components/AppErrorBoundary';
 import { Button } from '../ui/components/Button';
-import { Select, SelectItem } from '../ui/components/Select';
 import { StatusMessage } from '../ui/components/StatusMessage';
 import { EDITOR, IMPORT_FLOW } from '../ui/copy/terms';
 import type { CustomerReplyDraft } from '../ui/editor/check/checkHelpers';
@@ -94,6 +93,9 @@ const LazyCostingPage = React.lazy(() =>
 );
 const LazyMarketsStep = React.lazy(() =>
   import('../ui/editor/markets/MarketsStep').then((module) => ({ default: module.MarketsStep })),
+);
+const LazyFactoryLanguageSelect = React.lazy(() =>
+  import('../ui/editor/FactoryLanguageSelect').then((module) => ({ default: module.FactoryLanguageSelect })),
 );
 
 export interface WorkspaceToolProps {
@@ -697,25 +699,15 @@ export const ProjectWorkspace: React.FC<ProjectWorkspaceProps> = ({
       barTools={
         <>
           {activeActor.role === 'factory' && (
-            <div className="flex items-center gap-1.5" data-testid="factory-portal-header-translate">
-              <Languages className="size-4 shrink-0 text-muted" aria-hidden />
-              <Select
-                label="Translate portal"
-                hideLabel
-                compact
-                buttonTestId="factory-portal-language-select"
-                value={portalLanguage}
-                onChange={(key) => {
-                  if (key !== null) setPortalLanguage(String(key) as PortalLanguageCode);
-                }}
-              >
-                {PORTAL_LANGUAGES.map((lang) => (
-                  <SelectItem key={lang.code} id={lang.code}>
-                    {lang.nativeLabel}
-                  </SelectItem>
-                ))}
-              </Select>
-            </div>
+            <React.Suspense
+              fallback={
+                <div className="flex min-h-11 w-32 items-center gap-1.5" aria-hidden="true">
+                  <div className="skeleton-shimmer h-9 w-full rounded-button bg-raised" />
+                </div>
+              }
+            >
+              <LazyFactoryLanguageSelect value={portalLanguage} onChange={setPortalLanguage} />
+            </React.Suspense>
           )}
           {!isReadOnly && (
             <>

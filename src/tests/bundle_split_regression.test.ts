@@ -129,7 +129,12 @@ test('production entry chunk stays below 500 kB and excludes lazy-loaded domain 
       return visited;
     };
 
-    const editor = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/src/components/ProjectWorkspace.tsx'));
+    const isProjectWorkspace = (id: string | null | undefined) =>
+      typeof id === 'string' && /[\\/]src[\\/]components[\\/]ProjectWorkspace\.tsx$/.test(id);
+    const editor = chunks.find(
+      (chunk) =>
+        isProjectWorkspace(chunk.facadeModuleId) || Object.keys(chunk.modules).some((id) => isProjectWorkspace(id)),
+    );
     assert.ok(editor, 'Expected a ProjectWorkspace chunk');
 
     const entryStaticGraph = collectStaticGraph(chunks.filter((chunk) => chunk.isEntry).map((chunk) => chunk.fileName));
@@ -159,6 +164,29 @@ test('production entry chunk stays below 500 kB and excludes lazy-loaded domain 
       `Expected index.html editorCode to preload only static chunks of ProjectWorkspace.tsx; unexpected: ${unexpectedPreloads.join(', ')}`,
     );
 
+    assert.ok(
+      actualEditorPreloads.length >= 1 && actualEditorPreloads.length <= 3,
+      `Expected index.html editorCode to contain 1–3 consolidated chunks, got ${actualEditorPreloads.length}: ${actualEditorPreloads.join(', ')}`,
+    );
+
+    const forbiddenPreloadNames = ['Dialog', 'Modal', 'Select', 'Popover', 'useCollection', 'useListState'];
+    for (const preloadFile of actualEditorPreloads) {
+      const chunk = byFile.get(preloadFile.replace(/^\//, ''));
+      assert.ok(chunk, `Expected preloaded chunk ${preloadFile} to exist in build output`);
+      const rawBytes = Buffer.byteLength(chunk.code, 'utf8');
+      assert.ok(
+        rawBytes >= 1024,
+        `Expected no micro-chunks (< 1 kB) in index.html editorCode; ${preloadFile} is ${rawBytes} bytes`,
+      );
+      for (const forbidden of forbiddenPreloadNames) {
+        assert.equal(
+          preloadFile.includes(forbidden),
+          false,
+          `Expected ${forbidden} chunk not to appear in index.html editorCode, got ${preloadFile}`,
+        );
+      }
+    }
+
     const editorStaticModules = [...editorStaticGraph].flatMap((file) => Object.keys(byFile.get(file)?.modules ?? {}));
     const forbiddenEditorStaticModules = [
       'node_modules/zod',
@@ -166,6 +194,14 @@ test('production entry chunk stays below 500 kB and excludes lazy-loaded domain 
       'src/domain/categories.ts',
       'src/services/drawingAdapter.ts',
       'src/domain/measurementEngine.ts',
+      'src/ui/components/Dialog.tsx',
+      'src/ui/components/Select.tsx',
+      'src/ui/components/SelectWithCustom.tsx',
+      'src/ui/components/Popover.tsx',
+      'react-aria-components/dist/private/Dialog.mjs',
+      'react-aria-components/dist/private/Modal.mjs',
+      'react-aria-components/dist/private/Select.mjs',
+      'react-aria-components/dist/private/Popover.mjs',
     ];
     for (const moduleSubpath of forbiddenEditorStaticModules) {
       assert.equal(

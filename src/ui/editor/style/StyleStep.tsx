@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Disclosure, DisclosurePanel, Label, RadioButton, RadioField, RadioGroup, Text } from 'react-aria-components';
 import type { TechPackProject } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
-import { Dialog } from '../../components/Dialog';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
-import { SelectWithCustom } from '../../components/SelectWithCustom';
+import { SkeletonModalOverlay } from '../../components/Skeleton';
 import { TextField } from '../../components/TextField';
 import { KIND_NAMES, STYLE_STEP, termLabel } from '../../copy/terms';
 import {
@@ -17,6 +16,11 @@ import {
   VALIDATION_HIGHLIGHT_RING,
 } from '../focusTarget';
 import { FIT_NAMES, type StyleField, setStyleField } from './styleFields';
+
+const LazyDialog = lazy(() => import('../../components/Dialog').then((module) => ({ default: module.Dialog })));
+const LazySelectWithCustom = lazy(() =>
+  import('../../components/SelectWithCustom').then((module) => ({ default: module.SelectWithCustom })),
+);
 
 type MeasurementEngineModule = typeof import('../../../domain/measurementEngine');
 let measurementEngineModule: MeasurementEngineModule | null = null;
@@ -74,6 +78,7 @@ export function StyleStep({
   const [pendingBase, setPendingBase] = useState<string | null>(null);
   const [measurementEngineReady, setMeasurementEngineReady] = useState(() => measurementEngineModule !== null);
   const [sizesOpen, setSizesOpen] = useState(false);
+  const [moreExpanded, setMoreExpanded] = useState(false);
   const [newSize, setNewSize] = useState('');
   const [sizeMessage, setSizeMessage] = useState<string | null>(null);
   const [summaryTouched, setSummaryTouched] = useState(() => Boolean(project.style.productSummary.trim()));
@@ -157,20 +162,29 @@ export function StyleStep({
         onChange={set('seasonOrCollection')}
         isReadOnly={isReadOnly}
       />
-      <SelectWithCustom
-        label={STYLE_STEP.fit}
-        options={Object.entries(FIT_NAMES).map(([id, label]) => ({ id, label }))}
-        customOptionId="custom"
-        selectedKey={style.targetGenderOrFit}
-        customValue={style.customFitLabel ?? ''}
-        customFieldLabel="Describe your fit or target customer"
-        customPlaceholder="e.g. Boxy cropped oversized"
-        isDisabled={isReadOnly}
-        onSelectChange={(val) => set('targetGenderOrFit')(val)}
-        onCustomChange={(customFitLabel) =>
-          onChange({ ...project, style: { ...project.style, customFitLabel }, updatedAt: now() })
+      <Suspense
+        fallback={
+          <div className="flex flex-col gap-2" aria-hidden="true">
+            <span className="text-body font-semibold text-text">{STYLE_STEP.fit}</span>
+            <div className="skeleton-shimmer min-h-11 w-full rounded-button border border-line-control bg-raised" />
+          </div>
         }
-      />
+      >
+        <LazySelectWithCustom
+          label={STYLE_STEP.fit}
+          options={Object.entries(FIT_NAMES).map(([id, label]) => ({ id, label }))}
+          customOptionId="custom"
+          selectedKey={style.targetGenderOrFit}
+          customValue={style.customFitLabel ?? ''}
+          customFieldLabel="Describe your fit or target customer"
+          customPlaceholder="e.g. Boxy cropped oversized"
+          isDisabled={isReadOnly}
+          onSelectChange={(val) => set('targetGenderOrFit')(val)}
+          onCustomChange={(customFitLabel) =>
+            onChange({ ...project, style: { ...project.style, customFitLabel }, updatedAt: now() })
+          }
+        />
+      </Suspense>
       <TextField
         label={STYLE_STEP.country}
         value={style.countryOfOriginTarget}
@@ -321,183 +335,193 @@ export function StyleStep({
         }
       />
 
-      <Disclosure className="flex flex-col data-expanded:gap-4">
+      <Disclosure
+        isExpanded={moreExpanded}
+        onExpandedChange={setMoreExpanded}
+        className="flex flex-col data-expanded:gap-4"
+      >
         <div>
           <Button slot="trigger" size="small" variant="quiet">
             {STYLE_STEP.more} ▾
           </Button>
         </div>
-        <DisclosurePanel>{moreFields}</DisclosurePanel>
+        <DisclosurePanel>{moreExpanded ? moreFields : null}</DisclosurePanel>
       </Disclosure>
 
       {plan && (
-        <Dialog
-          title={STYLE_STEP.baseTitle(plan.nextSize.code)}
-          isOpen
-          isDismissable
-          onOpenChange={(open) => {
-            if (!open) setPendingBase(null);
-          }}
-        >
-          {(close) => (
-            <div className="flex flex-col gap-4">
-              <p>{STYLE_STEP.baseKeeps(plan.nextSize.code, plan.previousSize?.code ?? base?.code ?? '')}</p>
-              {plan.missing > 0 && <p>{STYLE_STEP.baseBlank(plan.missing, plan.nextSize.code)}</p>}
-              {plan.changes.length > 0 ? (
-                <div className="flex flex-col gap-2">
-                  <p>{STYLE_STEP.baseChanges(plan.changes.length)}</p>
-                  <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-label">
-                    {plan.changes.map((change) => (
-                      <li key={`${change.pomId}-${change.size}`} className="list-disc">
-                        {change.name}, size {change.size}:{' '}
-                        {change.before === null ? 'blank' : `${change.before} ${change.unit}`} →{' '}
-                        {change.after === null ? 'blank' : `${change.after} ${change.unit}`}
-                      </li>
-                    ))}
-                  </ul>
+        <Suspense fallback={<SkeletonModalOverlay label="Opening size change preview…" />}>
+          <LazyDialog
+            title={STYLE_STEP.baseTitle(plan.nextSize.code)}
+            isOpen
+            isDismissable
+            onOpenChange={(open) => {
+              if (!open) setPendingBase(null);
+            }}
+          >
+            {(close) => (
+              <div className="flex flex-col gap-4">
+                <p>{STYLE_STEP.baseKeeps(plan.nextSize.code, plan.previousSize?.code ?? base?.code ?? '')}</p>
+                {plan.missing > 0 && <p>{STYLE_STEP.baseBlank(plan.missing, plan.nextSize.code)}</p>}
+                {plan.changes.length > 0 ? (
+                  <div className="flex flex-col gap-2">
+                    <p>{STYLE_STEP.baseChanges(plan.changes.length)}</p>
+                    <ul className="flex max-h-56 flex-col gap-1 overflow-y-auto pl-5 text-label">
+                      {plan.changes.map((change) => (
+                        <li key={`${change.pomId}-${change.size}`} className="list-disc">
+                          {change.name}, size {change.size}:{' '}
+                          {change.before === null ? 'blank' : `${change.before} ${change.unit}`} →{' '}
+                          {change.after === null ? 'blank' : `${change.after} ${change.unit}`}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <p>{STYLE_STEP.baseNoChanges}</p>
+                )}
+                <div className="flex flex-wrap justify-end gap-3">
+                  <Button onPress={close}>{STYLE_STEP.cancel}</Button>
+                  <Button
+                    variant="primary"
+                    onPress={() => {
+                      onChange({ ...plan.draft, updatedAt: now() });
+                      close();
+                    }}
+                  >
+                    {STYLE_STEP.chooseSize(plan.nextSize.code)}
+                  </Button>
                 </div>
-              ) : (
-                <p>{STYLE_STEP.baseNoChanges}</p>
-              )}
-              <div className="flex flex-wrap justify-end gap-3">
-                <Button onPress={close}>{STYLE_STEP.cancel}</Button>
-                <Button
-                  variant="primary"
-                  onPress={() => {
-                    onChange({ ...plan.draft, updatedAt: now() });
-                    close();
-                  }}
-                >
-                  {STYLE_STEP.chooseSize(plan.nextSize.code)}
-                </Button>
               </div>
-            </div>
-          )}
-        </Dialog>
+            )}
+          </LazyDialog>
+        </Suspense>
       )}
 
-      <Dialog
-        title={STYLE_STEP.sizesTitle}
-        isOpen={sizesOpen}
-        isDismissable
-        onOpenChange={(open) => {
-          if (!open) {
-            const pendingCode = newSize.trim();
-            if (pendingCode) {
-              runStyleChange(({ addSize }, current) => {
-                const result = addSize(current, pendingCode, '', actorId, now());
-                if ('project' in result) onChange(result.project);
-              });
-            }
-            setNewSize('');
-            setSizeMessage(null);
-          }
-          setSizesOpen(open);
-        }}
-      >
-        {(close) => (
-          <div className="flex flex-col gap-6">
-            <ul className="flex flex-col gap-1">
-              {sizes.map((size, idx) => {
-                const isStart = size.id === base?.id;
-                return (
-                  <li key={size.id} className="flex min-h-11 items-center justify-between gap-2">
-                    <span className="font-mono">
-                      {size.code}
-                      {size.label && size.label !== size.code ? ` · ${size.label}` : ''}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        isDisabled={idx === 0}
-                        aria-label={`Move ${size.code} earlier`}
-                        onPress={() => {
-                          runStyleChange(({ moveSize }, current) => {
-                            const result = moveSize(current, size.id, -1, actorId, now());
-                            if ('project' in result) onChange(result.project);
-                          });
-                        }}
-                      >
-                        ↑
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        isDisabled={idx === sizes.length - 1}
-                        aria-label={`Move ${size.code} later`}
-                        onPress={() => {
-                          runStyleChange(({ moveSize }, current) => {
-                            const result = moveSize(current, size.id, 1, actorId, now());
-                            if ('project' in result) onChange(result.project);
-                          });
-                        }}
-                      >
-                        ↓
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        isDisabled={isStart || sizes.length <= 1}
-                        aria-describedby={isStart ? 'style-start-cannot-go' : undefined}
-                        onPress={() => {
-                          runStyleChange(({ removeSize }, current) => {
-                            const result = removeSize(current, size.id, actorId, now());
-                            if ('error' in result) setSizeMessage(result.error);
-                            else {
-                              setSizeMessage(null);
-                              onChange(result.project);
-                            }
-                          });
-                        }}
-                      >
-                        {STYLE_STEP.remove(size.code)}
-                      </Button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-            <p id="style-start-cannot-go" className="text-label text-muted">
-              {STYLE_STEP.cannotRemoveStart}
-            </p>
-            <form
-              className="flex flex-wrap items-end gap-3"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const pendingCode = newSize;
-                runStyleChange(({ addSize }, current) => {
-                  const result = addSize(current, pendingCode, '', actorId, now());
-                  if ('error' in result) setSizeMessage(result.error);
-                  else {
-                    setSizeMessage(null);
-                    setNewSize('');
-                    onChange(result.project);
-                  }
-                });
-              }}
-            >
-              <div className="min-w-0 flex-1 basis-40">
-                <TextField
-                  label={STYLE_STEP.newSize}
-                  description={STYLE_STEP.newSizeHelp}
-                  value={newSize}
-                  onChange={setNewSize}
-                />
+      {sizesOpen && (
+        <Suspense fallback={<SkeletonModalOverlay label="Opening sizes…" />}>
+          <LazyDialog
+            title={STYLE_STEP.sizesTitle}
+            isOpen
+            isDismissable
+            onOpenChange={(open) => {
+              if (!open) {
+                const pendingCode = newSize.trim();
+                if (pendingCode) {
+                  runStyleChange(({ addSize }, current) => {
+                    const result = addSize(current, pendingCode, '', actorId, now());
+                    if ('project' in result) onChange(result.project);
+                  });
+                }
+                setNewSize('');
+                setSizeMessage(null);
+              }
+              setSizesOpen(open);
+            }}
+          >
+            {(close) => (
+              <div className="flex flex-col gap-6">
+                <ul className="flex flex-col gap-1">
+                  {sizes.map((size, idx) => {
+                    const isStart = size.id === base?.id;
+                    return (
+                      <li key={size.id} className="flex min-h-11 items-center justify-between gap-2">
+                        <span className="font-mono">
+                          {size.code}
+                          {size.label && size.label !== size.code ? ` · ${size.label}` : ''}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            isDisabled={idx === 0}
+                            aria-label={`Move ${size.code} earlier`}
+                            onPress={() => {
+                              runStyleChange(({ moveSize }, current) => {
+                                const result = moveSize(current, size.id, -1, actorId, now());
+                                if ('project' in result) onChange(result.project);
+                              });
+                            }}
+                          >
+                            ↑
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            isDisabled={idx === sizes.length - 1}
+                            aria-label={`Move ${size.code} later`}
+                            onPress={() => {
+                              runStyleChange(({ moveSize }, current) => {
+                                const result = moveSize(current, size.id, 1, actorId, now());
+                                if ('project' in result) onChange(result.project);
+                              });
+                            }}
+                          >
+                            ↓
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            isDisabled={isStart || sizes.length <= 1}
+                            aria-describedby={isStart ? 'style-start-cannot-go' : undefined}
+                            onPress={() => {
+                              runStyleChange(({ removeSize }, current) => {
+                                const result = removeSize(current, size.id, actorId, now());
+                                if ('error' in result) setSizeMessage(result.error);
+                                else {
+                                  setSizeMessage(null);
+                                  onChange(result.project);
+                                }
+                              });
+                            }}
+                          >
+                            {STYLE_STEP.remove(size.code)}
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p id="style-start-cannot-go" className="text-label text-muted">
+                  {STYLE_STEP.cannotRemoveStart}
+                </p>
+                <form
+                  className="flex flex-wrap items-end gap-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const pendingCode = newSize;
+                    runStyleChange(({ addSize }, current) => {
+                      const result = addSize(current, pendingCode, '', actorId, now());
+                      if ('error' in result) setSizeMessage(result.error);
+                      else {
+                        setSizeMessage(null);
+                        setNewSize('');
+                        onChange(result.project);
+                      }
+                    });
+                  }}
+                >
+                  <div className="min-w-0 flex-1 basis-40">
+                    <TextField
+                      label={STYLE_STEP.newSize}
+                      description={STYLE_STEP.newSizeHelp}
+                      value={newSize}
+                      onChange={setNewSize}
+                    />
+                  </div>
+                  <Button type="submit">{STYLE_STEP.addSize}</Button>
+                </form>
+                <p role="status" aria-live="polite" className="text-label text-danger">
+                  {sizeMessage}
+                </p>
+                <div className="flex justify-end">
+                  <Button variant="primary" onPress={close}>
+                    {STYLE_STEP.done}
+                  </Button>
+                </div>
               </div>
-              <Button type="submit">{STYLE_STEP.addSize}</Button>
-            </form>
-            <p role="status" aria-live="polite" className="text-label text-danger">
-              {sizeMessage}
-            </p>
-            <div className="flex justify-end">
-              <Button variant="primary" onPress={close}>
-                {STYLE_STEP.done}
-              </Button>
-            </div>
-          </div>
-        )}
-      </Dialog>
+            )}
+          </LazyDialog>
+        </Suspense>
+      )}
     </div>
   );
 }
