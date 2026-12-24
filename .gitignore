@@ -16,4 +16,5 @@ coverage/
 
 test-results/
 playwright-report/
+lighthouse-reports/
 release/

@@ -48,6 +48,7 @@ Git pre-commit hooks are managed by [Lefthook](https://github.com/evilmartians/l
 | `bun run test` | `node --import tsx scripts/test-local.mjs` | Run the full unit/server test suite against an isolated temporary database |
 | `bun run build` | `vite build && node scripts/build-server.mjs` | Build the client (`dist/`) and standalone ESM server (`server.js`, `autoBackupWorker.js`, `devBackupWorker.js`) bundles |
 | `npm run test:e2e:fast` | `node scripts/test-e2e-fast.mjs` | Run fast local Playwright E2E tests (parallel-safe + serial specs) |
+| `npm run check:speed -- --home-min 95 --editor-min 88` | `node --import tsx scripts/check-phone-speed.mts` | Run pinned mobile Lighthouse 13.7.0 phone speed (Home ≥ 95, Editor ≥ 88) and 100/100 accessibility gate against an isolated production build |
 
 Standard pre-completion sequence:
 
@@ -85,6 +86,7 @@ Playwright E2E runs across `desktop` (1440×900) and `phone` (390×844) Chromium
   - `.github/workflows/codeql.yml` — CodeQL analysis for `javascript-typescript` and `actions` (also runs on a weekly Monday schedule).
   - `.github/workflows/e2e.yml` — sharded Playwright E2E suite (below).
 - Each Node/Bun job runs `step-security/harden-runner` (`egress-policy: audit`) and uses `.github/actions/setup-runtime` to install Node.js (from `.node-version`, or matrix override) and Bun (from `package.json`), cache `~/.bun/install/cache` (disabled for releases), and run `bun install --frozen-lockfile`.
+- `.github/workflows/phone-speed.yml` — dedicated phone performance and accessibility gate triggered on `pull_request`, `push` to `main`, and `workflow_dispatch`. Uses `.github/actions/setup-runtime`, caches Playwright Chromium, runs `npm run check:speed -- --home-min 90 --editor-min 65 --report-dir lighthouse-reports` (calibrated for `ubuntu-latest` runner CPU under Lighthouse's fixed 4× CPU throttling while strictly enforcing 100/100 accessibility on both pages; local developer workstations use `--home-min 95 --editor-min 88`), and uploads `lighthouse-reports/` (`phone-speed-lighthouse-reports`) on failure.
 - Dependency updates run via `.github/dependabot.yml` (weekly `github-actions` and `bun` with cooldowns) alongside `bunfig.toml` (`minimumReleaseAge = 259200`). After `CI Gate` passes on a Dependabot PR, `.github/workflows/dependabot-auto-merge.yml` (`workflow_run`) verifies commit metadata and squash-merges minor and patch updates automatically.
 
 ## Matching the CI E2E Workflow (`.github/workflows/e2e.yml`)
