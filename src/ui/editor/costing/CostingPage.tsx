@@ -335,7 +335,6 @@ export function CostingPage({
   const performSave = useCallback(async (): Promise<boolean> => {
     const currentSheet = sheetRef.current;
     if (!currentSheet || isReadOnlyRef.current) return true;
-    if (saveStatusRef.current === 'conflict') return false;
 
     const nextErrors: Record<string, string> = { ...fieldErrorsRef.current };
     for (const [key, raw] of Object.entries(draftsRef.current)) {
@@ -398,7 +397,7 @@ export function CostingPage({
           setDrafts({});
           setFieldErrors({});
           setSaveStatus('saved');
-          setMessage(null);
+          setMessage({ tone: 'ok', text: 'Costing saved.' });
         }
         onDirtyChangeRef.current?.(false);
         onSaveStateChangeRef.current?.('saved');
@@ -406,11 +405,12 @@ export function CostingPage({
       return true;
     } catch (error) {
       const isConflict = error instanceof ApiRequestError && error.status === 409;
-      const errorText = isConflict
-        ? 'Someone else updated this costing sheet. Reload the latest version before saving again.'
-        : error instanceof Error
+      const errorText =
+        error instanceof Error && error.message.trim()
           ? error.message
-          : 'The costing could not be saved.';
+          : isConflict
+            ? 'Someone else updated this costing sheet. Reload the latest version before saving again.'
+            : 'The costing could not be saved.';
       lastErrorRef.current = errorText;
       if (mountedRef.current) {
         setSaveStatus(isConflict ? 'conflict' : 'error');
@@ -429,7 +429,7 @@ export function CostingPage({
     mountedRef.current = true;
     const controller = createSerializedAutosaveController({
       delayMs: COSTING_AUTOSAVE_DELAY_MS,
-      canSave: () => Boolean(sheetRef.current) && !isReadOnlyRef.current && saveStatusRef.current !== 'conflict',
+      canSave: () => Boolean(sheetRef.current) && !isReadOnlyRef.current,
       isDirty: () => dirtyRef.current,
       performSave,
     });

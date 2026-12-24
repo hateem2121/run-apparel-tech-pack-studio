@@ -174,7 +174,9 @@ test('onboarding multi-sheet workbook import creates draft pack, maps sheets, an
   await flow.getByRole('checkbox', { name: /^I reviewed these rows/ }).check();
 
   // Tag persistent StatusMessage polite container before commit to prove it stays mounted
-  const importStatus = flow.locator('[data-testid="document-import-studio"] > [role="status"][aria-atomic="true"]');
+  const importStatus = flow.locator(
+    '[data-testid="document-import-studio"] > div > [role="status"][aria-atomic="true"]',
+  );
   await importStatus.evaluate((el) => {
     (el as unknown as Record<string, string>).__commitStatusMarker = 'still-mounted';
   });
@@ -292,34 +294,33 @@ test('multi-sheet Step 4 supports filters, warning parity with auto-expand, bulk
     await expect(region.locator(`h4[id="${labelledBy}"]`)).toContainText(sheetName);
   }
 
-  // Verify labeled bulk action group containers and unique scoped button names starting with visible labels
-  const workbookBulkGroup = reviewTable.getByRole('group', { name: 'All sheets bulk actions' });
-  await expect(workbookBulkGroup).toBeVisible();
+  // Verify compact workbook and per-sheet bulk action menus with unique accessible labels
+  const workbookBulkTrigger = reviewTable.getByTestId('workbook-bulk-actions-trigger');
+  await expect(workbookBulkTrigger).toBeVisible();
   const bulkButtonLabels = ['Accept all valid', 'Skip all updates', 'Skip all warnings', 'Reset to defaults'];
-  const seenBulkAriaLabels = new Set<string>();
-
+  await workbookBulkTrigger.click();
+  const workbookMenu = page.getByRole('menu', { name: 'Bulk actions' });
+  await expect(workbookMenu).toBeVisible();
   for (const visibleLabel of bulkButtonLabels) {
-    const btn = workbookBulkGroup.getByRole('button', { name: `${visibleLabel} across all sheets`, exact: true });
-    await expect(btn).toBeVisible();
-    await expect(btn).toHaveText(visibleLabel);
-    const ariaLabel = await btn.getAttribute('aria-label');
-    expect(ariaLabel?.startsWith(visibleLabel)).toBe(true);
-    seenBulkAriaLabels.add(ariaLabel ?? '');
+    await expect(workbookMenu.getByRole('menuitem', { name: visibleLabel, exact: true })).toBeVisible();
   }
+  await page.keyboard.press('Escape');
+  await expect(workbookMenu).toHaveCount(0);
 
-  for (const sheetName of ['Style Info', 'Measurements', 'BOM']) {
-    const sheetBulkGroup = reviewTable.getByRole('group', { name: `${sheetName} bulk actions` });
-    await expect(sheetBulkGroup).toBeVisible();
+  for (const sheetName of ['Style Info', 'Measurements']) {
+    const sheetTrigger = reviewTable.getByRole('button', { name: `Actions for ${sheetName}`, exact: true });
+    await expect(sheetTrigger).toBeVisible();
+    await sheetTrigger.click();
+    const sheetMenu = page.getByRole('menu', { name: `Actions for ${sheetName}` });
+    await expect(sheetMenu).toBeVisible();
     for (const visibleLabel of bulkButtonLabels) {
-      const btn = sheetBulkGroup.getByRole('button', { name: `${visibleLabel} for ${sheetName}`, exact: true });
-      await expect(btn).toBeVisible();
-      await expect(btn).toHaveText(visibleLabel);
-      const ariaLabel = await btn.getAttribute('aria-label');
-      expect(ariaLabel?.startsWith(visibleLabel)).toBe(true);
-      seenBulkAriaLabels.add(ariaLabel ?? '');
+      await expect(sheetMenu.getByRole('menuitem', { name: visibleLabel, exact: true })).toBeVisible();
     }
+    await page.keyboard.press('Escape');
+    await expect(sheetMenu).toHaveCount(0);
   }
-  expect(seenBulkAriaLabels.size).toBe(bulkButtonLabels.length * 4);
+  // BOM has only a single valid new row so its Actions trigger is present and disabled
+  await expect(reviewTable.getByRole('button', { name: 'Actions for BOM', exact: true })).toBeDisabled();
 
   // Persistent polite status region stays silent on initial mount
   const filterStatus = reviewTable.getByRole('status');

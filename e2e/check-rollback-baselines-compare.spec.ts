@@ -204,12 +204,15 @@ test('PDF automated changelog filters out active revision snapshot and shows emp
   await setView(page, 'simple');
   await goToStep(page, 'Check and send');
   await page.getByRole('button', { name: 'Factory PDF' }).click();
+  await page.getByRole('button', { name: 'Print settings', exact: true }).click();
+  const settingsSheet = page.getByRole('dialog', { name: 'Print settings' });
+  await expect(settingsSheet).toBeVisible();
 
-  const changelogCard = page.getByTestId('pdf-automated-changelog-card');
+  const changelogCard = settingsSheet.getByTestId('pdf-automated-changelog-card');
   await expect(changelogCard).toBeVisible({ timeout: 20_000 });
 
-  // Switch Pack copy to print to Saved version (only Rev 1.0 exists)
-  await page.getByRole('button', { name: /Pack copy to print/i }).click();
+  // Switch Pack copy to export to Saved version (only Rev 1.0 exists)
+  await settingsSheet.getByRole('button', { name: /Pack copy to export/i }).click();
   await page.getByRole('option', { name: /Saved version/i }).click();
 
   // Self-diff is excluded, leaving 0 alternate baselines
@@ -223,9 +226,11 @@ test('PDF automated changelog filters out active revision snapshot and shows emp
   await setView(page, 'simple');
   await goToStep(page, 'Check and send');
   await page.getByRole('button', { name: 'Factory PDF' }).click();
+  await page.getByRole('button', { name: 'Print settings', exact: true }).click();
+  await expect(settingsSheet).toBeVisible();
 
   await expect(changelogCard).toBeVisible({ timeout: 20_000 });
-  await page.getByRole('button', { name: /Pack copy to print/i }).click();
+  await settingsSheet.getByRole('button', { name: /Pack copy to export/i }).click();
   await page.getByRole('option', { name: /Saved version/i }).click();
 
   await changelogCard.getByRole('checkbox', { name: /Include automated changelog/i }).check();

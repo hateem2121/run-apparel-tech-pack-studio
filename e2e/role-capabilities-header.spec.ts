@@ -172,8 +172,10 @@ test.describe('Centralized role capabilities and header menus', () => {
     // Editor opens in read-only mode without Duplicate action and leaves cleanly without unsaved guard
     await openPack(page);
     await page.getByRole('button', { name: 'More', exact: true }).click();
+    await expect(page.getByRole('menu')).toBeVisible();
     await expect(page.getByRole('menuitem', { name: /Duplicate/i })).toHaveCount(0);
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
 
     await page.getByRole('banner').getByRole('link', { name: 'Projects' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);

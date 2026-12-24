@@ -196,7 +196,7 @@ export function MatrixShadePicker({
     >
       <AriaButton
         isDisabled={isReadOnly}
-        aria-label={ariaLabel}
+        aria-label={`${value.trim() || placeholder} — ${ariaLabel}`}
         data-testid="matrix-shade-trigger"
         className="flex min-h-11 w-full min-w-40 cursor-pointer items-center justify-between gap-2 rounded-button border border-line-control bg-raised px-2.5 py-1.5 text-left text-compact text-text outline-hidden hover:bg-surface data-focus-visible:outline-3 data-focus-visible:outline-solid data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-disabled:cursor-not-allowed data-disabled:opacity-60"
       >

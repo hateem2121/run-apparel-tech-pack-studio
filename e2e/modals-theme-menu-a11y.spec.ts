@@ -501,9 +501,20 @@ test('AuthWorkspaceModal desktop buttons meet 44x44px target size, contrast boun
   test.skip(testInfo.project.name !== 'desktop', 'Desktop target-size audit runs on desktop');
   await page.setViewportSize({ width: 1280, height: 800 });
   await signInAs(page, 'run_admin');
-  await page.goto('/');
+  // Issue a test invitation on Manage access, open AuthWorkspaceModal via Open test invitation, then cancel via keyboard
+  await page.goto('/?view=access');
+  await expect(page.getByRole('heading', { name: 'Manage access', level: 1 })).toBeVisible();
+  const inviteEmail = `a11y-cancel-${Date.now()}@brand.example`;
+  await page.getByTestId('admin-invite-email').fill(inviteEmail);
+  await page.getByTestId('admin-invite-role').click();
+  await page.getByRole('option', { name: 'RUN APPAREL Staff', exact: true }).click();
+  const submitBtn = page.getByTestId('btn-create-invitation');
+  await expect(submitBtn).toBeEnabled();
+  await submitBtn.click();
 
-  await page.getByRole('button', { name: 'Manage access' }).click();
+  const openInviteModalBtn = page.getByTestId('btn-open-last-test-invitation');
+  await expect(openInviteModalBtn).toBeVisible();
+  await openInviteModalBtn.click();
   const dialog = page.getByRole('dialog', { name: 'Account', exact: true });
   await expect(dialog).toBeVisible();
 
@@ -527,16 +538,10 @@ test('AuthWorkspaceModal desktop buttons meet 44x44px target size, contrast boun
   await page.keyboard.press('Tab');
   await expect(closeBtn).toBeFocused();
   await assertFocusIndicatorVisible(closeBtn, 'Close account');
+  await closeBtn.click();
+  await expect(dialog).toBeHidden();
 
-  // Issue a test invitation, then cancel it with keyboard Enter and verify focus moves to [data-invitation-label].
-  const inviteEmail = `a11y-cancel-${Date.now()}@brand.example`;
-  await dialog.getByLabel('Email address').fill(inviteEmail);
-  await dialog.getByLabel('Access level').selectOption('staff');
-  const submitBtn = dialog.getByRole('button', { name: /Create test invitation|Send invitation/ });
-  await expect(submitBtn).toBeEnabled();
-  await submitBtn.click();
-
-  const cancelBtn = dialog.getByRole('button', { name: `Cancel invitation for ${inviteEmail}` });
+  const cancelBtn = page.getByRole('button', { name: `Cancel invitation for ${inviteEmail}` });
   await expect(cancelBtn).toBeVisible();
   const cancelBox = must(await cancelBtn.boundingBox(), 'Cancel invitation button box');
   expect(cancelBox.width).toBeGreaterThanOrEqual(44);
@@ -548,7 +553,7 @@ test('AuthWorkspaceModal desktop buttons meet 44x44px target size, contrast boun
   await page.keyboard.press('Enter');
 
   await expect(cancelBtn).toBeHidden();
-  const invitationLabel = dialog.locator('[data-invitation-label]', { hasText: inviteEmail });
+  const invitationLabel = page.locator('[data-invitation-label]', { hasText: inviteEmail });
   await expect(invitationLabel).toBeFocused();
 });
 

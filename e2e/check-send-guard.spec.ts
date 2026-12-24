@@ -216,9 +216,14 @@ test('factory PDF studio gates structured exports on unsaved draft and scopes lo
   }
   await page.keyboard.press('Escape');
 
-  // Switch Pack copy to export -> Submitted round (1)
-  await page.getByRole('button', { name: /Pack copy to export/i }).click();
+  // Switch Pack copy to export -> Submitted round (1) (inside Print settings Sheet below 2xl)
+  await page.getByRole('button', { name: 'Print settings', exact: true }).click();
+  const settingsSheet = page.getByRole('dialog', { name: 'Print settings' });
+  await expect(settingsSheet).toBeVisible();
+  await settingsSheet.getByRole('button', { name: /Pack copy to export/i }).click();
   await page.getByRole('option', { name: /Submitted round/i }).click();
+  await settingsSheet.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(settingsSheet).toBeHidden();
 
   // Structured exports should now be enabled and scoped to Submission #1 (locked)
   await page.getByTestId('btn-pdf-studio-more-exports').click();

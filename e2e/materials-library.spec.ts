@@ -31,9 +31,9 @@ test.describe('Brand Materials Library workspace and drawer authoring', () => {
     const editorDialog = page.getByTestId('hub-editor-dialog');
     await expect(editorDialog).toBeVisible();
     await editorDialog.getByTestId('library-garment-layer-select').click();
-    await page.getByRole('option', { name: 'Inner lining', exact: true }).click();
+    await page.getByRole('listbox').getByRole('option', { name: 'Inner lining', exact: true }).click();
     await editorDialog.getByTestId('library-construction-select').click();
-    await page.getByRole('option', { name: 'Woven', exact: true }).click();
+    await page.getByRole('listbox').getByRole('option', { name: 'Woven', exact: true }).click();
     // Construction -> Woven auto-aligns Material type to Woven fabric
     await expect(editorDialog.getByTestId('library-material-type-select')).toContainText('Woven fabric');
 
@@ -88,7 +88,7 @@ test.describe('Brand Materials Library workspace and drawer authoring', () => {
     const trimEditorDialog = page.getByTestId('hub-editor-dialog');
     await expect(trimEditorDialog).toBeVisible();
     await trimEditorDialog.getByTestId('library-trim-subtype-select').click();
-    await page.getByRole('option', { name: 'Snap / press stud', exact: true }).click();
+    await page.getByRole('listbox').getByRole('option', { name: 'Snap / press stud', exact: true }).click();
 
     await trimEditorDialog.getByRole('textbox', { name: 'Trim code' }).fill(trimCode);
     await trimEditorDialog.getByRole('textbox', { name: 'Trim name' }).fill('15mm Matte Brass Snap');

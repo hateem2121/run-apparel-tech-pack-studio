@@ -281,10 +281,13 @@ export function FactorySharingPanel({
       if (!copied) {
         throw new Error('Clipboard copy unavailable');
       }
+      setError(null);
       onCopied();
       onStatusMessage?.('success', successMessage);
     } catch {
-      onStatusMessage?.('error', 'Could not copy automatically. Select and copy the link manually.');
+      const msg = 'Could not copy link automatically. Select and copy the link manually.';
+      setError(msg);
+      onStatusMessage?.('error', msg);
     }
   };
 
@@ -515,7 +518,7 @@ export function FactorySharingPanel({
               variant="secondary"
               size="small"
               data-testid="btn-save-factory-sharing"
-              isDisabled={isSaving || isLoading || (!isDirty && workspaces.length > 0)}
+              isDisabled={isSaving || isLoading || !isDirty || workspaces.length === 0}
               onPress={() => void handleSaveSharing()}
             >
               {isSaving ? 'Saving…' : 'Save factory sharing'}

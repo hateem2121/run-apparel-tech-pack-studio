@@ -289,7 +289,7 @@ export function AppHeader(props: AppHeaderProps) {
               data-testid="alerts-unread-badge"
               className="pointer-events-none absolute top-1 right-1 hidden h-5 min-w-5 items-center justify-center rounded-full bg-text px-1 text-micro font-bold leading-none text-surface tabular-nums lg:inline-flex 2xl:hidden"
             >
-              {unreadAlerts > 99 ? '99+' : unreadAlerts}
+              {unreadAlerts}
             </span>
           )}
         </Button>

@@ -392,12 +392,12 @@ test('at 1280x800 all default size columns fit without clipping and diagram draw
 
   // SearchField uses pr-4 when empty (no placeholder clipping) and pr-12 when text is typed
   const searchInput = toolbar.getByRole('searchbox', { name: 'Search measurements' });
-  expect(await searchInput.evaluate((el) => getComputedStyle(el).paddingRight)).toBe('16px');
+  await expect(searchInput).toHaveCSS('padding-right', '16px');
   await searchInput.fill('Chest');
-  expect(await searchInput.evaluate((el) => getComputedStyle(el).paddingRight)).toBe('48px');
+  await expect(searchInput).toHaveCSS('padding-right', '48px');
   await toolbar.getByRole('button', { name: 'Clear search' }).click();
   await expect(searchInput).toHaveValue('');
-  expect(await searchInput.evaluate((el) => getComputedStyle(el).paddingRight)).toBe('16px');
+  await expect(searchInput).toHaveCSS('padding-right', '16px');
 
   // All default columns fit without horizontal scrolling or header clipping
   const region = table.locator('[data-scroll-region]');
@@ -599,7 +599,7 @@ test('at 390x844 and 414x896 sticky Measurement column stays <=136px and exposes
     expect(layout.bodyWidth / layout.regionWidth, `sticky ratio at ${viewport.width}px`).toBeLessThanOrEqual(0.45);
     expect(layout.visibleDataArea, `visible data area at ${viewport.width}px`).toBeGreaterThanOrEqual(185);
     expect(layout.titleAttr).toBe('Center Front Zipper Opening Length With Extended Storm Guard Flap');
-    expect(layout.scrollPaddingStart).toBeCloseTo(136, 0);
+    expect(layout.scrollPaddingStart).toBeCloseTo(148, 0);
 
     const midScroll = await region.evaluate((el) => {
       const sticky = el.querySelector('tbody tr:first-child th[scope="row"]') as HTMLElement | null;

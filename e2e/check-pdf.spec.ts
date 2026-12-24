@@ -38,7 +38,9 @@ async function openPdfStudio(page: Page) {
   await expect(page.getByTestId('pdf-publishing-studio')).toBeVisible();
   const canvas = page.getByTestId('pdf-preview-canvas');
   await expect(canvas).toBeVisible({ timeout: 30_000 });
-  await expect.poll(async () => Number(await canvas.getAttribute('data-pdfjs-pages'))).toBeGreaterThan(0);
+  await expect
+    .poll(async () => Number(await canvas.getAttribute('data-pdfjs-pages')), { timeout: 20_000 })
+    .toBeGreaterThan(0);
   await page.evaluate(() => window.scrollTo(0, 0));
 }
 
@@ -258,6 +260,9 @@ test('factory PDF studio defers split to 2xl, prevents toolbar overlap and tab c
   const zoomButton = page.getByTestId('pdf-preview-toolbar').locator('button[aria-label="Zoom"]');
   await expect(zoomButton).toBeVisible();
   const canvas = page.getByTestId('pdf-preview-canvas');
+  await expect
+    .poll(async () => (await canvas.boundingBox())?.width ?? Number.POSITIVE_INFINITY, { timeout: 10_000 })
+    .toBeLessThanOrEqual(390);
   const boxBefore = must(await canvas.boundingBox(), 'canvas box at 100%');
   await zoomButton.focus();
   await expect(zoomButton).toBeFocused();

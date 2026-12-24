@@ -241,8 +241,12 @@ test.describe('StatusMessage persistent live regions', () => {
     const dialog = page.getByRole('dialog', { name: 'Import tech pack' });
     await dialog.waitFor();
 
-    const statusNode = dialog.locator('[data-testid="import-new-pack-dialog"] > [role="status"][aria-atomic="true"]');
-    const alertNode = dialog.locator('[data-testid="import-new-pack-dialog"] > [role="alert"][aria-atomic="true"]');
+    const statusNode = dialog.locator(
+      '[data-testid="import-new-pack-dialog"] > div > [role="status"][aria-atomic="true"]',
+    );
+    const alertNode = dialog.locator(
+      '[data-testid="import-new-pack-dialog"] > div > [role="alert"][aria-atomic="true"]',
+    );
     await expect(statusNode).toHaveCount(1);
     await expect(alertNode).toHaveCount(1);
 

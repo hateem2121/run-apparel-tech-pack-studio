@@ -105,6 +105,25 @@ async function setupFactoryPortalScenario(page: Page, request: APIRequestContext
   );
   expect(replyRes.status(), await replyRes.text()).toBe(201);
 
+  await page.route('**/api/v1/translations/factory-comment', async (route) => {
+    const payload = route.request().postDataJSON() as { text?: string; targetLanguage?: string } | null;
+    const targetLanguage = payload?.targetLanguage ?? 'ur';
+    const text = payload?.text ?? '';
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        available: true,
+        reason: null,
+        translatedText: `[${targetLanguage}] ${text}`,
+        targetLanguage,
+        detectedSourceLanguage: 'en',
+        cached: false,
+        provider: 'e2e-mock',
+      }),
+    });
+  });
+
   return { projectId: project.id, comment1Id: comment1.id, comment2Id: comment2.id };
 }
 

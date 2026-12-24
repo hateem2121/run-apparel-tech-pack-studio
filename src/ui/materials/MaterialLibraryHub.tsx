@@ -760,6 +760,14 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
                   .filter(Boolean)
                   .join(' · ');
                 const sourcingLine = formatSourcingLine(item.spec);
+                const classificationLabel =
+                  item.materialClass === 'trim'
+                    ? item.spec.trimSpecs?.subtype
+                      ? TRIM_SUBTYPE_LABELS[item.spec.trimSpecs.subtype]
+                      : null
+                    : item.spec.garmentLayer
+                      ? GARMENT_LAYER_LABELS[item.spec.garmentLayer]
+                      : null;
 
                 return (
                   <button
@@ -793,11 +801,16 @@ export function MaterialLibraryHub({ activeActor, onOpenProject }: MaterialLibra
                     <div className="flex flex-1 flex-col justify-between gap-3 p-4">
                       <div className="flex flex-col gap-1">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex flex-wrap items-center gap-1.5">
                             <span className="rounded-chip border border-line bg-surface px-1.5 py-0.5 font-mono text-micro font-medium text-text">
                               {item.materialCode}
                             </span>
                             <span className="font-mono text-micro text-muted">v{item.version}</span>
+                            {classificationLabel && (
+                              <span className="rounded-chip bg-wash px-1.5 py-0.5 text-micro text-text">
+                                {classificationLabel}
+                              </span>
+                            )}
                             {item.isArchived && (
                               <span className="rounded-chip bg-wash px-1.5 py-0.5 text-micro text-muted">Archived</span>
                             )}
