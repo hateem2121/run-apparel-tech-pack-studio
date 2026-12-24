@@ -636,10 +636,10 @@ export class SqliteTechPackStore
 
   public async hasSubmittedSnapshotAsync(projectId: string): Promise<boolean> {
     const row = await this.driver
-      .prepare('SELECT COUNT(*) as cnt FROM submissions WHERE project_id = ?')
+      .prepare('SELECT 1 AS found FROM submissions WHERE project_id = ? LIMIT 1')
       .bind(projectId)
-      .first<{ cnt: number }>();
-    return Number(row?.cnt ?? 0) > 0;
+      .first<{ found: number }>();
+    return Boolean(row);
   }
 
   private async getLatestSubmissionRowsByProjectIdsAsync(projectIds: string[]): Promise<
@@ -1039,6 +1039,22 @@ export class SqliteTechPackStore
     });
 
     return accessibleProjects;
+  }
+
+  async getProjectAuthMetadata(projectId: string): Promise<Pick<TechPackProject, 'id' | 'organizationId'>> {
+    const row = await this.driver
+      .prepare('SELECT id, organization_id FROM projects WHERE id = ?')
+      .bind(projectId)
+      .first<{ id: string; organization_id: string }>();
+
+    if (!row) {
+      throw new NotFoundError(`Project "${projectId}" was not found.`);
+    }
+
+    return {
+      id: row.id,
+      organizationId: row.organization_id,
+    };
   }
 
   private async loadStoredProject(projectId: string): Promise<{ project: TechPackProject; rawPayload: string }> {

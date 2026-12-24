@@ -137,7 +137,7 @@ export function resolveDevelopmentActor(
  *   - Cannot mutate customer working drafts.
  */
 class IdentityAccessService implements IIdentityAccessService {
-  private isActiveActor(actor: ActorIdentity): boolean {
+  isActiveActor(actor: ActorIdentity): boolean {
     if (!actor?.userId || !actor.organizationId) {
       return false;
     }
@@ -250,11 +250,14 @@ class IdentityAccessService implements IIdentityAccessService {
 
   canDownloadProjectAsset(
     actor: ActorIdentity,
-    project: TechPackProject,
+    project: Pick<TechPackProject, 'id' | 'organizationId'>,
     asset: ProjectAssetRecord,
     hasSubmittedSnapshot: boolean,
   ): boolean {
     if (!this.isActiveActor(actor)) {
+      return false;
+    }
+    if (actor.role === 'factory') {
       return false;
     }
     if (asset.projectId !== project.id || asset.organizationId !== project.organizationId) {
