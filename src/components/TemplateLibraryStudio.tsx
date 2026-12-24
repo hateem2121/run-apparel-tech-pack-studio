@@ -2,7 +2,7 @@ import { ArrowLeft, CheckCircle2, Copy, FilePlus2, GitBranch, Plus, Send, Slider
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from 'react-aria-components';
-import type { ProductCategoryId, TechPackProject } from '../domain/schemas';
+import type { ProductCategoryId } from '../domain/schemas';
 import { POM_TEMPLATE_LIBRARY, REUSABLE_COMPONENT_BLOCK_LIBRARY } from '../domain/templateComponentsAndPoms';
 import {
   type ComponentConflictReport,
@@ -41,8 +41,6 @@ import { useMediaQuery } from './useMediaQuery';
 export interface TemplateLibraryStudioProps {
   activeActor: ActorIdentity;
   onUseTemplate?: (template: ProductTemplateBlueprint, activeComponentIds: string[]) => void;
-  /** Kept optional for backwards compatibility with legacy callers. */
-  onProjectInstantiated?: (project: TechPackProject) => Promise<void>;
 }
 
 const FAMILY_ORDER: TemplateProductFamilyId[] = [
