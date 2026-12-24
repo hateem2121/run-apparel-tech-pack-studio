@@ -2,20 +2,36 @@ import type { FactoryComment } from './factoryCommentSchemas';
 
 export type PortalLanguageCode = 'en' | 'zh' | 'vi' | 'tr' | 'ur' | 'es';
 
+type PortalTextDirection = 'ltr' | 'rtl';
+
 export interface PortalLanguageOption {
   code: PortalLanguageCode;
   label: string;
   nativeLabel: string;
+  dir: PortalTextDirection;
 }
 
 export const PORTAL_LANGUAGES: readonly PortalLanguageOption[] = [
-  { code: 'en', label: 'English (Original)', nativeLabel: 'English' },
-  { code: 'zh', label: 'Chinese (Simplified)', nativeLabel: '中文' },
-  { code: 'vi', label: 'Vietnamese', nativeLabel: 'Tiếng Việt' },
-  { code: 'tr', label: 'Turkish', nativeLabel: 'Türkçe' },
-  { code: 'ur', label: 'Urdu', nativeLabel: 'اردو' },
-  { code: 'es', label: 'Spanish', nativeLabel: 'Español' },
+  { code: 'en', label: 'English (Original)', nativeLabel: 'English', dir: 'ltr' },
+  { code: 'zh', label: 'Chinese (Simplified)', nativeLabel: '中文', dir: 'ltr' },
+  { code: 'vi', label: 'Vietnamese', nativeLabel: 'Tiếng Việt', dir: 'ltr' },
+  { code: 'tr', label: 'Turkish', nativeLabel: 'Türkçe', dir: 'ltr' },
+  { code: 'ur', label: 'Urdu', nativeLabel: 'اردو', dir: 'rtl' },
+  { code: 'es', label: 'Spanish', nativeLabel: 'Español', dir: 'ltr' },
 ] as const;
+
+const PORTAL_LANGUAGE_DIR: Record<PortalLanguageCode, PortalTextDirection> = {
+  en: 'ltr',
+  zh: 'ltr',
+  vi: 'ltr',
+  tr: 'ltr',
+  ur: 'rtl',
+  es: 'ltr',
+};
+
+export function portalLangProps(lang: PortalLanguageCode): { lang: PortalLanguageCode; dir: PortalTextDirection } {
+  return { lang, dir: PORTAL_LANGUAGE_DIR[lang] };
+}
 
 type NonEnglishLanguage = Exclude<PortalLanguageCode, 'en'>;
 

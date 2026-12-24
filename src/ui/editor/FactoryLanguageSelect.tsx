@@ -22,7 +22,7 @@ export function FactoryLanguageSelect({ value, onChange }: FactoryLanguageSelect
         }}
       >
         {PORTAL_LANGUAGES.map((lang) => (
-          <SelectItem key={lang.code} id={lang.code}>
+          <SelectItem key={lang.code} id={lang.code} lang={lang.code} dir={lang.dir}>
             {lang.nativeLabel}
           </SelectItem>
         ))}

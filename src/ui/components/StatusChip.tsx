@@ -10,10 +10,22 @@ const TONES: Record<StatusTone, { icon: typeof Check; className: string }> = {
 };
 
 /** A word and an icon, never colour alone. */
-export function StatusChip({ tone, children }: { tone: StatusTone; children: string }) {
+export function StatusChip({
+  tone,
+  children,
+  lang,
+  dir,
+}: {
+  tone: StatusTone;
+  children: string;
+  lang?: string;
+  dir?: 'ltr' | 'rtl' | 'auto';
+}) {
   const { icon: Icon, className } = TONES[tone];
   return (
     <span
+      lang={lang}
+      dir={dir}
       className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-chip bg-wash px-2.5 py-1 font-mono text-meta forced-colors:border forced-colors:border-[CanvasText] ${className}`}
     >
       <Icon aria-hidden className="size-4 shrink-0" strokeWidth={2.5} />

@@ -12,6 +12,9 @@ import {
 } from '../domain/factoryCommentEngine';
 import { FactoryCommentSchema } from '../domain/factoryCommentSchemas';
 import {
+  PORTAL_LANGUAGES,
+  type PortalLanguageCode,
+  portalLangProps,
   protectTranslationTokens,
   restoreTranslationTokens,
   translateFactoryStatus,
@@ -24,6 +27,7 @@ import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from '
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
 import type { ActorIdentity } from '../services/contracts';
 import { commentFormScript, commentFormScriptHash } from '../services/pdfReadingCopy';
+import { findActiveMentionQuery, insertMentionAtQuery } from '../ui/components/MentionTextField';
 import { must } from './testHelpers';
 
 const fileText = (comments: Array<{ about: string; text: string }>, extra: Record<string, unknown> = {}) =>
@@ -1123,6 +1127,35 @@ test('POST /api/v1/translations/factory-comment supports cached bidirectional tr
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('PORTAL_LANGUAGES includes dir metadata and portalLangProps returns valid BCP 47 lang and dir', () => {
+  const byCode = new Map(PORTAL_LANGUAGES.map((entry) => [entry.code, entry]));
+  const expectedCodes: PortalLanguageCode[] = ['en', 'zh', 'vi', 'tr', 'ur', 'es'];
+  assert.equal(PORTAL_LANGUAGES.length, expectedCodes.length);
+
+  for (const code of expectedCodes) {
+    const option = must(byCode.get(code), `PORTAL_LANGUAGES entry for ${code}`);
+    const expectedDir = code === 'ur' ? 'rtl' : 'ltr';
+    assert.equal(option.dir, expectedDir);
+    assert.deepEqual(portalLangProps(code), { lang: code, dir: expectedDir });
+  }
+});
+
+test('MentionTextField helpers detect active @queries and insert mentions with caret tracking', () => {
+  assert.deepEqual(findActiveMentionQuery('@'), { query: '', startIndex: 0, endIndex: 1 });
+  assert.deepEqual(findActiveMentionQuery('Check @sora'), { query: 'sora', startIndex: 6, endIndex: 11 });
+  assert.equal(findActiveMentionQuery('email@example.com'), null);
+  assert.deepEqual(findActiveMentionQuery('Hi @am please check', 6), { query: 'am', startIndex: 3, endIndex: 6 });
+
+  const endInsert = insertMentionAtQuery('Check @so', 'sora.takahashi');
+  assert.deepEqual(endInsert, { nextText: 'Check @sora.takahashi ', nextCaret: 22 });
+
+  const midInsert = insertMentionAtQuery('Hi @am please check', 'amina.qa', 6);
+  assert.deepEqual(midInsert, { nextText: 'Hi @amina.qa  please check', nextCaret: 13 });
+
+  const fallbackInsert = insertMentionAtQuery('Check chest', 'amina.qa');
+  assert.deepEqual(fallbackInsert, { nextText: 'Check chest @amina.qa ', nextCaret: 22 });
 });
 
 test('factory comment validation, missing comment lookup, and optimistic concurrency retries', async () => {

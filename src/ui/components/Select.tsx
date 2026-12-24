@@ -72,14 +72,21 @@ export function Select({
   );
 }
 
-export function SelectItem(props: ListBoxItemProps & { children: string }) {
+export function SelectItem({
+  lang,
+  dir,
+  children,
+  ...props
+}: ListBoxItemProps & { children: string; lang?: string; dir?: 'ltr' | 'rtl' | 'auto' }) {
   return (
     <ListBoxItem
-      textValue={props.children}
+      textValue={children}
       {...props}
       className="group flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-button px-3 text-body text-text outline-hidden data-disabled:cursor-not-allowed data-disabled:opacity-50 data-focused:bg-wash data-focus-visible:outline-2 data-focus-visible:outline-solid data-focus-visible:-outline-offset-2 data-focus-visible:outline-focus data-selected:font-semibold"
     >
-      {props.children}
+      <span lang={lang} dir={dir}>
+        {children}
+      </span>
       <Check aria-hidden className="hidden size-5 text-accent group-data-selected:block" />
     </ListBoxItem>
   );

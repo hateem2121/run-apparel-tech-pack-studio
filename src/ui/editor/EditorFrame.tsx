@@ -1,7 +1,7 @@
 import { ArrowLeft, Check } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { type Key, Wizard, WizardPanel, WizardPanels, WizardStep, WizardStepList } from 'react-aria-components';
-import { type PortalLanguageCode, translatePlaceHeading } from '../../domain/factoryTranslation';
+import { type PortalLanguageCode, portalLangProps, translatePlaceHeading } from '../../domain/factoryTranslation';
 import { Button } from '../components/Button';
 import { DeferredMenu } from '../components/DeferredMenu';
 import { EDITOR, STEP_HELP, STEPS } from '../copy/terms';
@@ -179,12 +179,13 @@ export function EditorFrame(props: EditorFrameProps) {
             id={`${ids}-title`}
             ref={headingRef}
             tabIndex={-1}
+            {...(!tool ? portalLangProps(portalLanguage) : undefined)}
             className="scroll-mt-[var(--scroll-offset-gap)] text-title leading-tight font-bold text-text outline-hidden"
           >
             {tool ? tool.title : placeName(place)}
           </h2>
           {!tool && portalLanguage !== 'en' && (
-            <p className="text-meta text-muted" data-testid="translated-heading-original">
+            <p className="text-meta text-muted" data-testid="translated-heading-original" lang="en" dir="ltr">
               Original: {rawPlaceName(place)}
             </p>
           )}
@@ -216,7 +217,17 @@ export function EditorFrame(props: EditorFrameProps) {
       {!tool && (previous || next) && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           {previous ? <Button onPress={() => go(previous)}>{EDITOR.backStep}</Button> : <span />}
-          {next && <Button onPress={() => go(next)}>{EDITOR.next(placeName(next))}</Button>}
+          {next && (
+            <Button onPress={() => go(next)}>
+              {portalLanguage === 'en' ? (
+                EDITOR.next(placeName(next))
+              ) : (
+                <>
+                  Next: <span {...portalLangProps(portalLanguage)}>{placeName(next)}</span>
+                </>
+              )}
+            </Button>
+          )}
         </div>
       )}
     </section>
@@ -233,9 +244,14 @@ export function EditorFrame(props: EditorFrameProps) {
           trigger={
             <Button className="w-full justify-between" data-testid="step-menu">
               <span className="truncate">
-                {isStep(place)
-                  ? `${EDITOR.stepOf(stepIndex + 1, visibleSteps.length)}: ${placeName(place)}`
-                  : placeName(place)}
+                {isStep(place) ? (
+                  <>
+                    {EDITOR.stepOf(stepIndex + 1, visibleSteps.length)}:{' '}
+                    <span {...portalLangProps(portalLanguage)}>{placeName(place)}</span>
+                  </>
+                ) : (
+                  <span {...portalLangProps(portalLanguage)}>{placeName(place)}</span>
+                )}
               </span>
               <span aria-hidden>▾</span>
             </Button>
@@ -246,7 +262,9 @@ export function EditorFrame(props: EditorFrameProps) {
             textValue: placeName(key),
             content: (
               <span className="flex min-w-0 flex-col py-1">
-                <span className={key === place ? 'font-semibold' : undefined}>{placeName(key)}</span>
+                <span {...portalLangProps(portalLanguage)} className={key === place ? 'font-semibold' : undefined}>
+                  {placeName(key)}
+                </span>
                 <span className="text-meta text-muted">
                   {isStep(key) ? status[key].summary : key === 'check' ? checkSummary : costingLine}
                 </span>
@@ -279,7 +297,11 @@ export function EditorFrame(props: EditorFrameProps) {
                       {isCompleted ? <Check className="size-4" strokeWidth={3} /> : stepNumber}
                     </span>
                     <span className="flex min-w-0 flex-col">
-                      <span data-step-name className={`text-label ${isStepActive ? 'font-semibold' : ''}`}>
+                      <span
+                        data-step-name
+                        {...portalLangProps(portalLanguage)}
+                        className={`text-label ${isStepActive ? 'font-semibold' : ''}`}
+                      >
                         {placeName(step.key)}
                       </span>
                       <span id={`${ids}-${step.key}-status`} aria-hidden className="text-meta text-muted">
@@ -303,7 +325,9 @@ export function EditorFrame(props: EditorFrameProps) {
                 onClick={() => onPlaceChange(key)}
                 className={placeButton}
               >
-                <span className="text-label">{placeName(key)}</span>
+                <span {...portalLangProps(portalLanguage)} className="text-label">
+                  {placeName(key)}
+                </span>
                 <span className="text-meta font-normal text-muted">{key === 'check' ? checkSummary : costingLine}</span>
               </button>
             ))}
