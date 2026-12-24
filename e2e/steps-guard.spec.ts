@@ -318,7 +318,7 @@ test('costing (staff, own pack): a cost line is saved, and what a customer is to
   await goToStep(page, 'Costing (staff only)');
   await page.getByTestId('costing-panel').getByRole('button', { name: 'Add line' }).click();
   await page.getByLabel('Line 1 description').fill('Guard fleece');
-  await page.getByRole('button', { name: 'Save costing' }).click();
+  await page.getByTestId('editor-bar').getByRole('button', { name: 'Save', exact: true }).click();
 
   await expect
     .poll(

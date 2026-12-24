@@ -8,8 +8,10 @@ import {
 } from '../services/apiClient';
 import {
   type AutosaveState,
+  combineSaveStates,
   createDebouncedAutosaveScheduler,
   createOnlineAutosaveRecovery,
+  createSerializedAutosaveController,
   executeLeaveSave,
   handlePopstateWithUnsavedGuard,
   shouldBlockNavigationForUnsaved,
@@ -517,6 +519,98 @@ test('createOnlineAutosaveRecovery retries failed saves on online event unless b
   cleanup();
   target.dispatchEvent(new Event('online'));
   assert.equal(retries, 1, 'Cleanup must remove online listener');
+});
+
+test('combineSaveStates prioritizes error > saving > unsaved_changes > saved', () => {
+  assert.equal(combineSaveStates('saved', 'saved'), 'saved');
+  assert.equal(combineSaveStates('saved', 'unsaved_changes'), 'unsaved_changes');
+  assert.equal(combineSaveStates('unsaved_changes', 'saved'), 'unsaved_changes');
+  assert.equal(combineSaveStates('unsaved_changes', 'saving'), 'saving');
+  assert.equal(combineSaveStates('saving', 'error'), 'error');
+  assert.equal(combineSaveStates('error', 'saving'), 'error');
+});
+
+test('createSerializedAutosaveController serializes overlapping edits so stateVersion is never stale and flushes cleanly', async () => {
+  let dirty = false;
+  let version = 0;
+  let inFlightCount = 0;
+  let maxConcurrent = 0;
+  const savedVersions: number[] = [];
+  let releaseFirstSave: () => void = () => undefined;
+
+  const controller = createSerializedAutosaveController({
+    delayMs: 25,
+    canSave: () => true,
+    isDirty: () => dirty,
+    performSave: async () => {
+      inFlightCount += 1;
+      maxConcurrent = Math.max(maxConcurrent, inFlightCount);
+      const sentVersion = version;
+      savedVersions.push(sentVersion);
+      if (sentVersion === 0) {
+        await new Promise<void>((resolve) => {
+          releaseFirstSave = resolve;
+        });
+      } else {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      version = sentVersion + 1;
+      // Clear dirty only if this was the second edit
+      if (sentVersion >= 1) {
+        dirty = false;
+      }
+      inFlightCount -= 1;
+      return true;
+    },
+  });
+
+  // First edit schedules save
+  dirty = true;
+  controller.schedule();
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(inFlightCount, 1, 'First save should be in-flight');
+
+  // Second edit arrives while first save is still in-flight, followed by immediate flush
+  dirty = true;
+  const flushPromise = controller.flush();
+  assert.equal(maxConcurrent, 1, 'Must never run two saves concurrently');
+
+  releaseFirstSave?.();
+  const ok = await flushPromise;
+  assert.equal(ok, true);
+  assert.equal(maxConcurrent, 1, 'All saves must execute strictly sequentially');
+  assert.deepEqual(savedVersions, [0, 1], 'Second save must send updated stateVersion from first save');
+  assert.equal(dirty, false);
+  controller.cancel();
+});
+
+test('executeLeaveSave flushes costing when provided and surfaces costing failure messages', async () => {
+  const calls: string[] = [];
+  const okResult = await executeLeaveSave({
+    saveProject: async () => {
+      calls.push('project');
+      return true;
+    },
+    saveCosting: async () => {
+      calls.push('costing');
+      return true;
+    },
+    getFailureMessage: () => null,
+    getCostingFailureMessage: () => null,
+  });
+  assert.deepEqual(okResult, { status: 'saved' });
+  assert.deepEqual(calls, ['project', 'costing']);
+
+  const failResult = await executeLeaveSave({
+    saveProject: async () => true,
+    saveCosting: async () => false,
+    getFailureMessage: () => null,
+    getCostingFailureMessage: () => 'Costing version conflict.',
+  });
+  assert.deepEqual(failResult, {
+    status: 'failed',
+    errorMessage: 'Costing version conflict.',
+  });
 });
 
 test('getSupportUrl resolves configured URL, falls back when blank, and rejects unsafe schemes', () => {

@@ -1,5 +1,89 @@
 export type AutosaveState = 'saved' | 'unsaved_changes' | 'saving' | 'error';
 
+const SAVE_STATE_PRIORITY: Record<AutosaveState, number> = {
+  saved: 0,
+  unsaved_changes: 1,
+  saving: 2,
+  error: 3,
+};
+
+/**
+ * Combines pack autosave state and costing autosave state for the top bar so
+ * errors, in-flight saves, and unsaved edits from either surface are never hidden.
+ */
+export function combineSaveStates(packState: AutosaveState, costingState: AutosaveState): AutosaveState {
+  return SAVE_STATE_PRIORITY[costingState] > SAVE_STATE_PRIORITY[packState] ? costingState : packState;
+}
+
+export type SerializedAutosaveControllerOptions = {
+  delayMs: number;
+  canSave(): boolean;
+  isDirty(): boolean;
+  performSave(): Promise<boolean>;
+};
+
+/**
+ * Debounced autosave controller that guarantees at most one in-flight save request
+ * at a time. Edits arriving while a save is running are drained sequentially after
+ * the current request resolves so newer saves always use the latest stateVersion.
+ */
+export function createSerializedAutosaveController({
+  delayMs,
+  canSave,
+  isDirty,
+  performSave,
+}: SerializedAutosaveControllerOptions) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let inFlight: Promise<boolean> | null = null;
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const flush = async (): Promise<boolean> => {
+    cancel();
+    if (!canSave()) return true;
+    if (inFlight) {
+      const firstOk = await inFlight;
+      if (!firstOk) return false;
+      if (!isDirty() || !canSave()) return true;
+      return flush();
+    }
+    if (!isDirty()) return true;
+
+    const run = (async () => {
+      while (isDirty() && canSave()) {
+        const ok = await performSave();
+        if (!ok) return false;
+      }
+      return true;
+    })();
+
+    inFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (inFlight === run) {
+        inFlight = null;
+      }
+    }
+  };
+
+  const schedule = () => {
+    cancel();
+    if (!canSave()) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void flush();
+    }, delayMs);
+  };
+
+  return { schedule, cancel, flush };
+}
+
 export type DebouncedAutosaveOptions = {
   delayMs: number;
   canSave(): boolean;
@@ -247,23 +331,38 @@ const DEFAULT_LEAVE_SAVE_ERROR = 'Your changes could not be saved. Try again, st
 
 export async function executeLeaveSave(options: {
   saveProject: () => Promise<boolean>;
+  saveCosting?: () => Promise<boolean>;
   getFailureMessage: () => string | null;
+  getCostingFailureMessage?: () => string | null;
   fallbackMessage?: string;
 }): Promise<LeaveSaveResult> {
   const fallback = options.fallbackMessage || DEFAULT_LEAVE_SAVE_ERROR;
   try {
     const ok = await options.saveProject();
-    if (ok) {
-      return { status: 'saved' };
+    if (!ok) {
+      return {
+        status: 'failed',
+        errorMessage: options.getFailureMessage() || fallback,
+      };
     }
-    return {
-      status: 'failed',
-      errorMessage: options.getFailureMessage() || fallback,
-    };
+    if (options.saveCosting) {
+      const costingOk = await options.saveCosting();
+      if (!costingOk) {
+        return {
+          status: 'failed',
+          errorMessage: options.getCostingFailureMessage?.() || options.getFailureMessage() || fallback,
+        };
+      }
+    }
+    return { status: 'saved' };
   } catch (err) {
     return {
       status: 'failed',
-      errorMessage: (err instanceof Error && err.message) || options.getFailureMessage() || fallback,
+      errorMessage:
+        (err instanceof Error && err.message) ||
+        options.getCostingFailureMessage?.() ||
+        options.getFailureMessage() ||
+        fallback,
     };
   }
 }

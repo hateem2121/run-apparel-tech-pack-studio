@@ -1033,7 +1033,7 @@ test('costing summary describes totals in plain words and numbers', async () => 
 
 test('costing help strings read at grade 6 or lower and use British spelling', async () => {
   const { COSTING_PAGE } = await import('../ui/copy/terms.ts');
-  for (const text of [COSTING_PAGE.help, COSTING_PAGE.noLines, COSTING_PAGE.noQuotes]) {
+  for (const text of [COSTING_PAGE.help, COSTING_PAGE.brandHelp, COSTING_PAGE.noLines, COSTING_PAGE.noQuotes]) {
     assert.ok(fleschKincaidGrade(text) <= 6, `grade ${fleschKincaidGrade(text).toFixed(1)} — "${text}"`);
     assert.doesNotMatch(text, /\bcolor|\bcenter|\bgray\b|\bmeter\b|\bfiber/i, text);
   }

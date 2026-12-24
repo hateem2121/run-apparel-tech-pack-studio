@@ -126,8 +126,8 @@ test('staff saves full costing, and a brand customer sees target costing with MO
   await expect(desktopTargetFob).toHaveValue('580');
   await expect(desktopCostAdj).toHaveValue('-2.5');
 
-  await panel.getByRole('button', { name: 'Save costing' }).click();
-  await expect(panel.getByRole('status')).toContainText('Costing saved');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible();
   await expect(panel.getByTestId('costing-totals-words')).toContainText('600.00');
 
   // Switch to customer: sees Target costing on own pack, API returns 200 without staff-only fields, and cross-org stays 403.
@@ -207,7 +207,7 @@ test('costing tables have captions and row headers, labels match accessible name
   expect(dutyErrId).toBeTruthy();
   await expect(page.locator(`#${dutyErrId}`)).toHaveText('Enter a valid number.');
 
-  await panel.getByRole('button', { name: 'Save costing' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('Fix the highlighted number before saving.');
   await expect(dutyInput).toBeFocused();
 
@@ -353,6 +353,264 @@ test('target costing avoids document overflow at 1024px to 1280px, keeps Line an
   expect(metrics.scrollWidth, 'document scrollWidth at 1280x800').toBeLessThanOrEqual(metrics.innerWidth);
   expect(metrics.lineInputWidth, 'Line 1 description input width at 1280x800').toBeGreaterThanOrEqual(220);
   expect(metrics.tierInputWidth, 'Tier label, tier 1 input width at 1280x800').toBeGreaterThanOrEqual(140);
+  expect(metrics.srRemoveChecks.length).toBe(2);
+  for (const check of metrics.srRemoveChecks) {
+    expect(check.insideTh, `sr-only "${check.text}" inside th`).toBe(true);
+    expect(check.withinScrollContent, `sr-only "${check.text}" does not extend scroll wrapper`).toBe(true);
+  }
+  expect(metrics.currenciesSpread, 'Currencies row bottom alignment').toBeLessThanOrEqual(1);
+  expect(metrics.landedSpread, 'Landed costs row bottom alignment').toBeLessThanOrEqual(1);
+  expect(metrics.otherSpread, 'Extra costs row bottom alignment').toBeLessThanOrEqual(1);
+  expect(metrics.quotesSpread, 'Shared quotes row bottom alignment').toBeLessThanOrEqual(1);
+});
+
+test('costing debounced autosave, flush-on-switch, failure retry, and Save and leave keep edits safe', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'workflow check; desktop is sufficient');
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page, 'customer_alpha');
+  await openPack(page, pack.id);
+  await goToStep(page, 'Target costing');
+
+  const bar = page.getByTestId('editor-bar');
+  const panel = page.getByTestId('costing-panel');
+  await expect(bar).toContainText('Saved');
+
+  // 1. Debounced autosave transitions top bar from Not saved yet -> Saved
+  await panel.getByRole('button', { name: 'Add line' }).click();
+  await panel.getByLabel('Line 1 description').fill('Autosaved jersey');
+  await expect(bar).toContainText('Not saved yet');
+  await expect(bar).toContainText('Saved', { timeout: 6_000 });
+
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(`/api/v1/projects/${pack.id}/costing`, {
+        headers: devHeaders('customer_alpha'),
+      });
+      const { costing } = await res.json();
+      return costing?.sheet?.materialLines?.[0]?.description;
+    })
+    .toBe('Autosaved jersey');
+
+  // 2. Switching steps before debounce fires flushes costing edits cleanly
+  await panel.getByLabel('Line 1 description').fill('Flushed on step switch');
+  await expect(bar).toContainText('Not saved yet');
+  await goToStep(page, 'Materials (BOM) and colours');
+  await expect(page.getByRole('heading', { level: 2, name: 'Materials (BOM) and colours' })).toBeVisible();
+
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(`/api/v1/projects/${pack.id}/costing`, {
+        headers: devHeaders('customer_alpha'),
+      });
+      const { costing } = await res.json();
+      return costing?.sheet?.materialLines?.[0]?.description;
+    })
+    .toBe('Flushed on step switch');
+
+  // 3. Failed costing save aborts step switch, keeps CostingPage mounted with error notice, and retries via top bar
+  await goToStep(page, 'Target costing');
+  await expect(panel).toBeVisible();
+
+  let failPut = true;
+  await page.route(`**/api/v1/projects/${pack.id}/costing`, async (route) => {
+    if (route.request().method() === 'PUT' && failPut) {
+      await route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Costing was updated in another session.' }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await panel.getByLabel('Line 1 description').fill('Unsaved on conflict');
+  await goToStep(page, 'Style and sizes');
+  await expect(panel).toBeVisible();
+  await expect(bar).toContainText('Could not save. Your edits are still here.');
+  await expect(panel.getByRole('status')).toContainText('Costing was updated in another session.');
+
+  failPut = false;
+  await bar.getByRole('button', { name: 'Try saving again' }).click();
+  await expect(bar).toContainText('Saved', { timeout: 6_000 });
+  await page.unroute(`**/api/v1/projects/${pack.id}/costing`);
+
+  // 4. Clicking Your tech packs while costing is dirty shows Save and leave and persists before exiting
+  await panel.getByLabel('Line 1 description').fill('Saved before leaving');
+  await expect(bar).toContainText('Not saved yet');
+  await bar.getByRole('button', { name: 'Your tech packs' }).click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save and leave' }).click();
+  await expect(dialog).toBeHidden({ timeout: 6_000 });
+
+  await expect
+    .poll(async () => {
+      const res = await page.request.get(`/api/v1/projects/${pack.id}/costing`, {
+        headers: devHeaders('customer_alpha'),
+      });
+      const { costing } = await res.json();
+      return costing?.sheet?.materialLines?.[0]?.description;
+    })
+    .toBe('Saved before leaving');
+});
+
+test('archived read-only pack disables all costing inputs and buttons while keeping Download CSV enabled', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'read-only check; desktop is sufficient');
+  await signInAs(page, 'run_staff');
+  const pack = await makePack(page, 'run_staff');
+
+  const archiveRes = await page.request.post(`/api/v1/projects/${pack.id}/archive`, {
+    headers: devHeaders('run_staff'),
+  });
+  expect(archiveRes.status(), await archiveRes.text()).toBe(200);
+
+  let putRequests = 0;
+  await page.route(`**/api/v1/projects/${pack.id}/costing`, async (route) => {
+    if (route.request().method() === 'PUT') putRequests += 1;
+    await route.continue();
+  });
+
+  await openPack(page, pack.id);
+  await goToStep(page, 'Costing (staff only)');
+
+  const panel = page.getByTestId('costing-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Download CSV' })).toBeEnabled();
+  await expect(panel.getByRole('button', { name: 'Add line' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Fill from parts list' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Add MOQ tier' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Add quote' })).toBeDisabled();
+  await expect(panel.getByLabel('Cost currency')).toBeDisabled();
+  await expect(panel.getByLabel('Order quantity')).toBeDisabled();
+  await expect(panel.getByLabel('Freight per unit')).toBeDisabled();
+  await expect(panel.getByLabel('Costing notes')).toBeDisabled();
+  expect(putRequests).toBe(0);
+});
+
+test('target costing avoids document overflow at 1024px to 1280px, keeps Line and Tier label readable, and aligns form grids', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'viewport widths are set here');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+
+  const listRes = await page.request.get('/api/v1/projects', {
+    headers: devHeaders('customer_alpha'),
+  });
+  expect(listRes.status()).toBe(200);
+  const { projects } = (await listRes.json()) as { projects: TechPackProject[] };
+  const packWithBom = projects.find((entry) => entry.bomEntries.length > 0) ?? (await makePack(page, 'customer_alpha'));
+
+  const panel = page.getByTestId('costing-panel');
+
+  for (const width of [1024, 1100]) {
+    await page.setViewportSize({ width, height: 768 });
+    await openPack(page, packWithBom.id);
+    await goToStep(page, 'Target costing');
+    await expect(panel).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Fill from parts list' }).click();
+    await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
+
+    await expect(panel.getByLabel('Line 1 description')).toBeVisible();
+    await expect(panel.getByLabel('Tier 1 label')).toBeVisible();
+    await expect(panel.locator('table')).toHaveCount(0);
+
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(overflow.scrollWidth, `document scrollWidth at ${width}x768`).toBeLessThanOrEqual(overflow.innerWidth);
+  }
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openPack(page, packWithBom.id);
+  await goToStep(page, 'Target costing');
+  await expect(panel).toBeVisible();
+
+  await panel.getByRole('button', { name: 'Fill from parts list' }).click();
+  await panel.getByRole('button', { name: 'Add MOQ tier' }).click();
+  await panel.getByRole('button', { name: 'Add quote' }).click();
+
+  await expect(panel.locator('table')).toHaveCount(2);
+
+  const metrics = await page.evaluate(() => {
+    const root = document.querySelector('[data-testid="costing-panel"]');
+    const lineInput = root?.querySelector<HTMLInputElement>('input[aria-label="Line 1 description"]');
+    const tierInput = root?.querySelector<HTMLInputElement>('input[aria-label="Tier 1 label"]');
+
+    const srRemoveChecks = Array.from(root?.querySelectorAll('th span.sr-only') ?? []).map((span) => {
+      const th = span.closest('th');
+      const wrapper = span.closest<HTMLElement>('[data-scroll-region]');
+      const table = span.closest('table');
+      const spanRect = span.getBoundingClientRect();
+      const thRect = th?.getBoundingClientRect();
+      const wrapperRect = wrapper?.getBoundingClientRect();
+      const tableRect = table?.getBoundingClientRect();
+      return {
+        text: span.textContent?.trim() ?? '',
+        insideTh:
+          !!thRect &&
+          spanRect.left >= thRect.left - 1 &&
+          spanRect.right <= thRect.right + 1 &&
+          spanRect.top >= thRect.top - 1 &&
+          spanRect.bottom <= thRect.bottom + 1,
+        withinScrollContent:
+          !!wrapper &&
+          !!wrapperRect &&
+          !!tableRect &&
+          spanRect.right <= wrapperRect.left + wrapper.scrollWidth + 1 &&
+          wrapper.scrollWidth <= Math.ceil(tableRect.width) + 1,
+      };
+    });
+
+    const rowBottomSpread = (selector: string) => {
+      const section = root?.querySelector(selector);
+      const grid = section?.querySelector('div.grid');
+      if (!grid) return null;
+      const controls = Array.from(grid.querySelectorAll<HTMLElement>('input, button[aria-haspopup="listbox"]')).filter(
+        (el) => el.getBoundingClientRect().width > 0,
+      );
+      if (controls.length < 2) return null;
+      const rows = new Map<number, number[]>();
+      for (const control of controls) {
+        const rect = control.getBoundingClientRect();
+        const key = Math.round(rect.bottom / 24);
+        const existing = rows.get(key) ?? [];
+        existing.push(rect.bottom);
+        rows.set(key, existing);
+      }
+      let maxSpread = 0;
+      for (const bottoms of rows.values()) {
+        if (bottoms.length > 1) {
+          maxSpread = Math.max(maxSpread, Math.max(...bottoms) - Math.min(...bottoms));
+        }
+      }
+      return maxSpread;
+    };
+
+    return {
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+      lineInputWidth: lineInput?.getBoundingClientRect().width ?? 0,
+      tierInputWidth: tierInput?.getBoundingClientRect().width ?? 0,
+      srRemoveChecks,
+      currenciesSpread: rowBottomSpread('section[aria-labelledby="costing-currencies-title"]'),
+      landedSpread: rowBottomSpread('[data-testid="costing-landed-section"]'),
+      otherSpread: rowBottomSpread('section[aria-labelledby="costing-other-title"]'),
+      quotesSpread: rowBottomSpread('section[aria-labelledby="costing-quotes-title"]'),
+    };
+  });
+
+  expect(metrics.scrollWidth, 'document scrollWidth at 1280x800').toBeLessThanOrEqual(metrics.innerWidth);
+  expect(metrics.lineInputWidth, 'Line 1 description input width at 1280x800').toBeGreaterThanOrEqual(220);
+  expect(metrics.tierInputWidth, 'Tier 1 label input width at 1280x800').toBeGreaterThanOrEqual(140);
   expect(metrics.srRemoveChecks.length).toBe(2);
   for (const check of metrics.srRemoveChecks) {
     expect(check.insideTh, `sr-only "${check.text}" inside th`).toBe(true);
