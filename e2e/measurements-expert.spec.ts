@@ -473,3 +473,97 @@ test('at 390x844 mobile toolbar fits in two rows, hides keyboard shortcuts, and 
   });
   expect(foldStats.visibleRows).toBeGreaterThanOrEqual(3);
 });
+
+test('at 390x844 and 414x896 sticky Measurement column stays <=136px and exposes at least two full data cells across scroll positions', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'phone', 'Phone viewport sticky column clamp check.');
+  const id = await createLargePack(page, 4);
+  // Use long measurement names to confirm two-line clamping and strict width cap under w-max table layout.
+  await changeRows(page, id, (pom, index) => ({
+    ...pom,
+    name:
+      index === 0
+        ? 'Center Front Zipper Opening Length With Extended Storm Guard Flap'
+        : index === 1
+          ? 'Collar Stand Height at Center Back Seam Allowance'
+          : pom.name,
+  }));
+  await openExpertMeasurements(page, id);
+
+  const table = page.getByTestId('measurement-table');
+  const region = table.locator('[data-scroll-region]');
+
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 414, height: 896 },
+  ]) {
+    await page.setViewportSize(viewport);
+
+    const layout = await region.evaluate((el) => {
+      const regionRect = el.getBoundingClientRect();
+      const headerCell = el.querySelector('thead th:first-child') as HTMLElement | null;
+      const bodyCell = el.querySelector('tbody tr:first-child th[scope="row"]') as HTMLElement | null;
+      if (!headerCell || !bodyCell) throw new Error('Expected sticky header and body cells');
+      const headerRect = headerCell.getBoundingClientRect();
+      const bodyRect = bodyCell.getBoundingClientRect();
+      return {
+        regionWidth: regionRect.width,
+        headerWidth: headerRect.width,
+        bodyWidth: bodyRect.width,
+        visibleDataArea: regionRect.right - bodyRect.right,
+        titleAttr: bodyCell.getAttribute('title'),
+        scrollPaddingStart: parseFloat(getComputedStyle(el).scrollPaddingInlineStart),
+        maxScroll: el.scrollWidth - el.clientWidth,
+      };
+    });
+
+    expect(layout.headerWidth, `header width at ${viewport.width}px`).toBeLessThanOrEqual(136.5);
+    expect(layout.bodyWidth, `body sticky width at ${viewport.width}px`).toBeLessThanOrEqual(136.5);
+    expect(layout.bodyWidth / layout.regionWidth, `sticky ratio at ${viewport.width}px`).toBeLessThanOrEqual(0.45);
+    expect(layout.visibleDataArea, `visible data area at ${viewport.width}px`).toBeGreaterThanOrEqual(185);
+    expect(layout.titleAttr).toBe('Center Front Zipper Opening Length With Extended Storm Guard Flap');
+    expect(layout.scrollPaddingStart).toBeCloseTo(136, 0);
+
+    const midScroll = await region.evaluate((el) => {
+      const sticky = el.querySelector('tbody tr:first-child th[scope="row"]') as HTMLElement | null;
+      const cells = [...el.querySelectorAll('tbody tr:first-child td[role="gridcell"]')] as HTMLElement[];
+      const midCell = cells[Math.floor(cells.length / 2)];
+      if (!sticky || !midCell) return Math.round((el.scrollWidth - el.clientWidth) / 2);
+      return Math.max(0, midCell.offsetLeft - sticky.offsetWidth);
+    });
+
+    for (const [label, targetScroll] of [
+      ['start', 0],
+      ['mid', midScroll],
+      ['max', layout.maxScroll],
+    ] as const) {
+      await region.evaluate((el, left) => {
+        el.scrollLeft = left;
+      }, targetScroll);
+
+      const fullyVisibleCells = await region.evaluate((el) => {
+        const regionRect = el.getBoundingClientRect();
+        const sticky = el.querySelector('tbody tr:first-child th[scope="row"]');
+        if (!sticky) throw new Error('Expected sticky row header');
+        const stickyRight = sticky.getBoundingClientRect().right;
+        const cells = [...el.querySelectorAll('tbody tr:first-child td[role="gridcell"]')];
+        return cells.filter((td) => {
+          const r = td.getBoundingClientRect();
+          return r.left >= stickyRight - 1 && r.right <= regionRect.right + 1;
+        }).length;
+      });
+      expect(
+        fullyVisibleCells,
+        `fully visible data cells at ${viewport.width}px (${label} scrollLeft=${targetScroll})`,
+      ).toBeGreaterThanOrEqual(2);
+    }
+
+    if (process.env.CAPTURE_SCREENSHOTS === '1' && viewport.width === 390) {
+      await region.evaluate((el) => {
+        el.scrollLeft = 0;
+      });
+      await page.screenshot({ path: '/tmp/measurements-table-mobile-390.png', fullPage: false });
+    }
+  }
+});
