@@ -692,3 +692,375 @@ test('round progression view compares single-size and multi-size rounds, filters
   await expect(page.getByTestId('sample-progression-table')).toBeHidden();
   await expect(page.getByLabel(/^Measured /).first()).toHaveValue('53.2');
 });
+
+test('dark-mode size toggles, themed callout badges, dvh media heights, and touch zoom cue', async ({
+  browser,
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'theme, dvh, and touch media regression check');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await setTheme(page, 'dark');
+  await goToStep(page, 'Samples and fit');
+
+  // Switch Sample type to Size set so S, M, L, XL size pills render selected.
+  await page.getByRole('button', { name: 'Sample type' }).click();
+  await page.getByRole('option', { name: 'Size set' }).click();
+  await expect(page.getByTestId('size-set-selector')).toBeVisible();
+
+  for (const code of ['S', 'M', 'L', 'XL']) {
+    const toggle = page.getByTestId(`size-toggle-${code}`);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    const styles = await toggle.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { color: cs.color, backgroundColor: cs.backgroundColor };
+    });
+    expect(styles.backgroundColor, `dark mode size-toggle-${code} background`).toBe('rgb(205, 243, 69)');
+    expect(styles.color, `dark mode size-toggle-${code} text`).toBe('rgb(29, 31, 26)');
+  }
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/samples-dark-size-pills.png', fullPage: false });
+  }
+
+  // Start round, add a fit comment with a photo, and annotate it in PhotoMarkupDialog.
+  await page.getByRole('button', { name: /Start round/ }).click();
+  await page.getByRole('button', { name: 'Add fit comment' }).click();
+  await page.getByLabel('Garment area').fill('Shoulder');
+  await page.getByLabel('What you see').fill('Seam pulls forward');
+  await page.getByLabel('Change to make').fill('Shift seam 0.5 cm back');
+  await page.getByRole('button', { name: 'Add comment' }).click();
+
+  const pngBase64 = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 480;
+    c.height = 360;
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('2d canvas context unavailable');
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 0, 480, 360);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(140, 60, 200, 240);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+  const fileInput = page.locator('input[type="file"][accept="image/*"]').first();
+  await fileInput.setInputFiles({
+    name: 'shoulder.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(pngBase64, 'base64'),
+  });
+
+  const thumbBtn = page.locator('button[aria-label*="Markup comment photo"]').first();
+  await expect(thumbBtn).toBeVisible({ timeout: 10_000 });
+  await thumbBtn.click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  const svg = page.getByTestId('photo-markup-svg');
+  await expect(svg).toBeVisible();
+
+  // Verify PhotoMarkupDialog uses dvh constraints rather than static vh.
+  const markupHeights = await dialog.evaluate((el) => {
+    const img = el.querySelector('img');
+    const stage = img?.parentElement ?? null;
+    return {
+      stageClass: stage?.className ?? '',
+      imgClass: img?.className ?? '',
+    };
+  });
+  expect(markupHeights.stageClass).toContain('max-h-[55dvh]');
+  expect(markupHeights.stageClass).not.toContain('max-h-[55vh]');
+  expect(markupHeights.imgClass).toContain('max-h-[55dvh]');
+  expect(markupHeights.imgClass).not.toContain('max-h-[55vh]');
+
+  // Place Pin #1 and Pin #2 so one is selected and one is unselected.
+  const box = must(await svg.boundingBox(), 'photo markup svg box');
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
+  await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.6);
+
+  const listClass = await dialog.locator('ol').evaluate((el) => el.className);
+  expect(listClass).toContain('max-h-[45dvh]');
+  expect(listClass).not.toContain('max-h-[45vh]');
+
+  // Verify SVG markup pins and callout legend badges resolve to dark-mode semantic tokens.
+  const pinStyles = await page.getByTestId('markup-pin-1').evaluate((g) => {
+    const circle = g.querySelector('circle:not([fill="transparent"])');
+    const text = g.querySelector('text');
+    return {
+      circleFillAttr: circle?.getAttribute('fill'),
+      circleStrokeAttr: circle?.getAttribute('stroke'),
+      textFillAttr: text?.getAttribute('fill'),
+      computedFill: circle ? getComputedStyle(circle).fill : '',
+      computedStroke: circle ? getComputedStyle(circle).stroke : '',
+      computedTextFill: text ? getComputedStyle(text).fill : '',
+    };
+  });
+  expect(pinStyles.circleFillAttr).toBe('var(--color-markup-pin)');
+  expect(pinStyles.circleStrokeAttr).toBe('var(--color-markup-halo)');
+  expect(pinStyles.textFillAttr).toBe('var(--color-on-markup)');
+  expect(pinStyles.computedFill).toBe('rgb(220, 38, 38)');
+  expect(pinStyles.computedStroke).toBe('rgb(236, 235, 228)');
+  expect(pinStyles.computedTextFill).toBe('rgb(255, 255, 255)');
+
+  const selectedPinFill = await page.getByTestId('markup-pin-2').evaluate((g) => {
+    const circle = g.querySelector('circle:not([fill="transparent"])');
+    return {
+      attr: circle?.getAttribute('fill'),
+      computed: circle ? getComputedStyle(circle).fill : '',
+    };
+  });
+  expect(selectedPinFill.attr).toBe('var(--color-markup-selected)');
+  expect(selectedPinFill.computed).toBe('rgb(37, 99, 235)');
+
+  if (process.env.CAPTURE_SCREENSHOTS === '1') {
+    await page.screenshot({ path: '/tmp/samples-dark-markup-dialog.png', fullPage: false });
+  }
+
+  await page.getByRole('button', { name: 'Save markup' }).click();
+  const commentBadge = page.locator('[data-testid^="comment-photo-badge-"]').first();
+  await expect(commentBadge).toHaveText('2');
+
+  const darkBadgeStyles = await commentBadge.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { backgroundColor: cs.backgroundColor, color: cs.color };
+  });
+  expect(darkBadgeStyles.backgroundColor).toBe('rgb(220, 38, 38)');
+  expect(darkBadgeStyles.color).toBe('rgb(255, 255, 255)');
+
+  await setTheme(page, 'high-contrast');
+  const hcBadgeBg = await commentBadge.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(hcBadgeBg).toBe('rgb(149, 0, 0)');
+
+  await setTheme(page, 'dark');
+
+  // Verify MediaAttachmentStrip lightbox dvh height and zoom badge visibility on desktop vs touch (hover: none).
+  await goToStep(page, 'Style');
+  const strip = page.getByTestId('media-attachment-strip').first();
+  await expect(strip).toBeVisible();
+  await strip.locator('input[type="file"]').setInputFiles({
+    name: 'garment-ref.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(pngBase64, 'base64'),
+  });
+
+  const previewBtn = strip.getByRole('button', { name: 'Preview attachment 1' });
+  await expect(previewBtn).toBeVisible({ timeout: 10_000 });
+  const zoomBadge = previewBtn.locator('span').first();
+
+  // On desktop hover pointer at rest, zoom badge is hidden until hover/focus.
+  const desktopRestOpacity = await zoomBadge.evaluate((el) => Number.parseFloat(getComputedStyle(el).opacity));
+  expect(desktopRestOpacity).toBe(0);
+
+  // Open lightbox and verify max-h-[70dvh] class.
+  await previewBtn.click();
+  const lightboxDialog = page.getByRole('dialog');
+  await expect(lightboxDialog).toBeVisible();
+  const lightboxImgClass = await lightboxDialog.locator('img').evaluate((el) => el.className);
+  expect(lightboxImgClass).toContain('max-h-[70dvh]');
+  expect(lightboxImgClass).not.toContain('max-h-[70vh]');
+  await lightboxDialog.getByRole('button', { name: 'Close' }).click();
+
+  // Save pack so the uploaded attachment is visible in a touch-emulated browser context (hover: none).
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect
+    .poll(async () => (await readPack(page, pack.id)).style.referenceImageAssetIds?.length ?? 0)
+    .toBeGreaterThan(0);
+
+  const touchContext = await browser.newContext({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+  try {
+    const touchPage = await touchContext.newPage();
+    await signInAs(touchPage, 'customer_alpha');
+    await openPack(touchPage, pack.id);
+    await setTheme(touchPage, 'dark');
+    await goToStep(touchPage, 'Style');
+
+    const matchesHoverNone = await touchPage.evaluate(() => window.matchMedia('(hover: none)').matches);
+    expect(matchesHoverNone).toBe(true);
+
+    const touchPreviewBtn = touchPage
+      .getByTestId('media-attachment-strip')
+      .first()
+      .getByRole('button', { name: 'Preview attachment 1' });
+    await expect(touchPreviewBtn).toBeVisible({ timeout: 10_000 });
+    const touchZoomOpacity = await touchPreviewBtn
+      .locator('span')
+      .first()
+      .evaluate((el) => Number.parseFloat(getComputedStyle(el).opacity));
+    expect(touchZoomOpacity).toBe(1);
+
+    if (process.env.CAPTURE_SCREENSHOTS === '1') {
+      await touchPreviewBtn.scrollIntoViewIfNeeded();
+      await touchPage.screenshot({ path: '/tmp/media-strip-touch-zoom.png', fullPage: false });
+    }
+  } finally {
+    await touchContext.close();
+  }
+});
+
+test('PhotoMarkupDialog supports keyboard placement, arrow-key nudging, single-pointer coordinates, aria-pressed, and 24px+ hit targets', async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== 'desktop', 'Keyboard and single-pointer photo markup check once on desktop.');
+  test.setTimeout(90_000);
+  await signInAs(page, 'customer_alpha');
+  const pack = await makePack(page);
+
+  await openPack(page, pack.id);
+  await setView(page, 'simple');
+  await goToStep(page, 'Samples and fit');
+  await page.getByRole('button', { name: /Start round/ }).click();
+
+  // Add a fit comment and upload a synthetic fit photo
+  await page.getByRole('button', { name: 'Add fit comment' }).click();
+  await page.getByLabel('Garment area').fill('Hem & Cuff');
+  await page.getByLabel('What you see').fill('Hem flares out slightly on the left side.');
+  await page.getByLabel('Change to make').fill('Taper side seam by 0.5 cm.');
+  await page.getByRole('button', { name: 'Add comment' }).click();
+
+  const pngBase64 = await page.evaluate(() => {
+    const c = document.createElement('canvas');
+    c.width = 640;
+    c.height = 480;
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error('2d canvas context unavailable');
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, 0, 640, 480);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(180, 80, 280, 320);
+    return c.toDataURL('image/png').split(',')[1];
+  });
+
+  await page
+    .locator('input[type="file"][accept="image/*"]')
+    .first()
+    .setInputFiles({
+      name: 'fit-keyboard.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(pngBase64, 'base64'),
+    });
+
+  const thumbBtn = page.locator('button[aria-label*="Markup comment photo"]').first();
+  await expect(thumbBtn).toBeVisible({ timeout: 10_000 });
+  await thumbBtn.click();
+
+  const dialog = page.getByTestId('photo-markup-dialog');
+  const liveRegion = page.getByTestId('photo-markup-live-region');
+  const reticle = page.getByTestId('photo-markup-reticle');
+  await expect(dialog).toBeVisible();
+  await expect(reticle).toBeVisible();
+
+  // Move reticle with Arrow keys + Shift fine step and place Pin #1 with Enter
+  await reticle.focus();
+  await expect(reticle).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Shift+ArrowRight');
+  expect(Number(await reticle.getAttribute('data-reticle-x'))).toBe(52.5);
+  expect(Number(await reticle.getAttribute('data-reticle-y'))).toBe(48);
+  await expect(liveRegion).toContainText('52.5%, 48%');
+
+  await page.keyboard.press('Enter');
+  const pin1 = page.getByTestId('markup-pin-1');
+  await expect(pin1).toBeVisible();
+  await expect(liveRegion).toContainText('Placed Pin 1');
+  await expect(page.getByTestId('callout-select-1')).toHaveAttribute('aria-pressed', 'true');
+
+  // Switch to Arrow tool, move reticle, and place Arrow #2 with Space
+  await page.getByTestId('markup-tool-arrow').click();
+  await reticle.focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+
+  const arrowTail2 = page.getByTestId('markup-arrow-tail-2');
+  const arrowTip2 = page.getByTestId('markup-arrow-tip-2');
+  await expect(arrowTail2).toBeVisible();
+  await expect(arrowTip2).toBeVisible();
+  await expect(liveRegion).toContainText('Placed Arrow 2');
+  await expect(page.getByTestId('callout-select-2')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('callout-select-1')).toHaveAttribute('aria-pressed', 'false');
+
+  // Verify >= 24x24 CSS px hit targets on pin, arrow tail, and arrow tip
+  for (const [label, loc] of [
+    ['pin 1', pin1],
+    ['arrow 2 tail', arrowTail2],
+    ['arrow 2 tip', arrowTip2],
+  ] as const) {
+    const box = must(await loc.boundingBox(), `${label} boundingBox`);
+    expect(box.width, `${label} width`).toBeGreaterThanOrEqual(24);
+    expect(box.height, `${label} height`).toBeGreaterThanOrEqual(24);
+  }
+
+  // Focus Pin #1, verify explicit focus ring, nudge with ArrowRight + Shift+ArrowDown
+  await pin1.focus();
+  await expect(pin1).toBeFocused();
+  await expect(pin1.locator('[data-focus-ring="pin"]')).toBeVisible();
+  const pinLabelBefore = await pin1.getAttribute('aria-label');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(liveRegion).toContainText('Moved Pin 1');
+  expect(await pin1.getAttribute('aria-label')).not.toBe(pinLabelBefore);
+
+  await page.screenshot({ path: '/tmp/photo-markup-keyboard-focus.png', fullPage: false });
+
+  // Cycle roving focus with PageDown to Arrow #2 tail and Arrow #2 tip, then nudge tip
+  await page.keyboard.press('PageDown');
+  await expect(arrowTail2).toBeFocused();
+  await expect(arrowTail2.locator('[data-focus-ring="arrow-tail"]')).toBeVisible();
+
+  await page.keyboard.press('PageDown');
+  await expect(arrowTip2).toBeFocused();
+  await expect(arrowTip2.locator('[data-focus-ring="arrow-tip"]')).toBeVisible();
+  const tipLabelBefore = await arrowTip2.getAttribute('aria-label');
+  await page.keyboard.press('ArrowRight');
+  await expect(liveRegion).toContainText('Moved Arrow 2 tip');
+  expect(await arrowTip2.getAttribute('aria-label')).not.toBe(tipLabelBefore);
+
+  // Single-pointer coordinate editing in the legend for Arrow #2 (tail + tip)
+  const tailXInput = page.getByLabel('Callout 2 tail X percent');
+  const tipXInput = page.getByLabel('Callout 2 tip X percent');
+  const tipYInput = page.getByLabel('Callout 2 tip Y percent');
+  await expect(tailXInput).toBeVisible();
+  await expect(tipXInput).toBeVisible();
+  const tipXBox = must(await tipXInput.boundingBox(), 'tip X input boundingBox');
+  expect(tipXBox.height).toBeGreaterThanOrEqual(24);
+
+  await tailXInput.fill('30');
+  await tipXInput.fill('75');
+  await tipYInput.fill('65');
+  await expect(arrowTail2).toHaveAttribute('aria-label', /30%,/);
+  await expect(arrowTip2).toHaveAttribute('aria-label', /75%, 65%/);
+
+  await page.screenshot({ path: '/tmp/photo-markup-single-pointer-coords.png', fullPage: false });
+
+  // Select Pin #1 via legend button (aria-pressed toggles) and edit its X/Y coordinates
+  await page.getByTestId('callout-select-1').click();
+  await expect(page.getByTestId('callout-select-1')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('callout-select-2')).toHaveAttribute('aria-pressed', 'false');
+  await page.getByLabel('Callout 1 X percent').fill('25');
+  await page.getByLabel('Callout 1 Y percent').fill('40');
+  await expect(pin1).toHaveAttribute('aria-label', /25%, 40%/);
+
+  // Zero axe violations inside the open PhotoMarkupDialog
+  expect(await axeViolations(page, ['[data-testid="photo-markup-dialog"]'])).toEqual([]);
+
+  // Delete focused handles via Delete key and confirm focus moves to next handle, then back to reticle
+  await arrowTail2.focus();
+  await page.keyboard.press('Delete');
+  await expect(page.getByTestId('markup-arrow-2')).toBeHidden();
+  await expect(liveRegion).toContainText('Deleted Arrow 2');
+  await expect(pin1).toBeFocused();
+
+  await page.keyboard.press('Delete');
+  await expect(page.getByTestId('markup-pin-1')).toBeHidden();
+  await expect(liveRegion).toContainText('Deleted Pin 1');
+  await expect(reticle).toBeFocused();
+});

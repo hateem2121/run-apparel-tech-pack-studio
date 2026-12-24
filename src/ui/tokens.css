@@ -51,6 +51,10 @@
   --color-done: #586c05;
   --color-on-done: #ffffff;
   --color-warning: #8a5300;
+  --color-markup-pin: #b91c1c;
+  --color-markup-selected: #1d4ed8;
+  --color-on-markup: #ffffff;
+  --color-markup-halo: #ffffff;
 
   --radius-chip: 6px;
   --radius-button: 10px;
@@ -194,6 +198,10 @@
   --color-done: #cdf345;
   --color-on-done: #1d1f1a;
   --color-warning: #f6c465;
+  --color-markup-pin: #dc2626;
+  --color-markup-selected: #2563eb;
+  --color-on-markup: #ffffff;
+  --color-markup-halo: #ecebe4;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -217,6 +225,10 @@
     --color-done: #cdf345;
     --color-on-done: #1d1f1a;
     --color-warning: #f6c465;
+    --color-markup-pin: #dc2626;
+    --color-markup-selected: #2563eb;
+    --color-on-markup: #ffffff;
+    --color-markup-halo: #ecebe4;
   }
 }
 
@@ -239,6 +251,10 @@
   --color-done: #3c4e00;
   --color-on-done: #ffffff;
   --color-warning: #704000;
+  --color-markup-pin: #950000;
+  --color-markup-selected: #0f3d99;
+  --color-on-markup: #ffffff;
+  --color-markup-halo: #ffffff;
 }
 
 @media (prefers-contrast: more) {
@@ -256,6 +272,10 @@
     --color-done: #3c4e00;
     --color-on-done: #ffffff;
     --color-warning: #704000;
+    --color-markup-pin: #950000;
+    --color-markup-selected: #0f3d99;
+    --color-on-markup: #ffffff;
+    --color-markup-halo: #ffffff;
   }
 
   :root[data-theme="dark"] {
@@ -265,6 +285,10 @@
     --color-scrim: rgb(0 0 0 / 0.8);
     --color-on-accent: #1d1f1a;
     --color-on-done: #1d1f1a;
+    --color-markup-pin: #b91c1c;
+    --color-markup-selected: #1d4ed8;
+    --color-on-markup: #ffffff;
+    --color-markup-halo: #ffffff;
   }
 }
 
@@ -282,6 +306,10 @@
     --color-done: #cdf345;
     --color-on-done: #1d1f1a;
     --color-warning: #f6c465;
+    --color-markup-pin: #b91c1c;
+    --color-markup-selected: #1d4ed8;
+    --color-on-markup: #ffffff;
+    --color-markup-halo: #ffffff;
   }
 }
 
@@ -298,6 +326,11 @@
     --color-line-control: ButtonBorder;
     --color-focus: Highlight;
     --color-accent: Highlight;
+    --color-on-accent: HighlightText;
+    --color-markup-pin: Highlight;
+    --color-markup-selected: Highlight;
+    --color-on-markup: HighlightText;
+    --color-markup-halo: Canvas;
   }
 
   :is(:disabled, [data-disabled]) {
