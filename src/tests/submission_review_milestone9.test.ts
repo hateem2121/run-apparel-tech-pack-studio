@@ -2261,3 +2261,61 @@ test('Milestone 9 — 7. SQLite review queue EXPLAIN QUERY PLAN and before-and-a
     h.cleanup();
   }
 });
+
+test('Milestone 9 — archiveSubmission records errorCode in submission.invalid_transition_rejected audit metadata', async () => {
+  const h = createTempHarness();
+  try {
+    const custA = DEV_FIXTURE_IDENTITIES.customer_alpha;
+    const staff = DEV_FIXTURE_IDENTITIES.run_staff;
+
+    const project = await h.store.createProject(custA, {
+      styleCode: 'M9-ARCHIVE-AUDIT-001',
+      styleName: 'Archive Rejection Audit Tee',
+      categoryId: 'tshirts_polos',
+      baseMeasurementUnit: 'cm',
+    });
+
+    const created = await h.workflowService.createSubmission(custA, project.id, {
+      title: 'Proto 1 Active Submission',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+
+    // 1. Staff attempting to archive an active (non-terminal) submission -> INVALID_TRANSITION
+    await assert.rejects(
+      () => h.workflowService.archiveSubmission(staff, created.submission.id),
+      (err: unknown) => err instanceof InvalidWorkflowTransitionError && err.errorCode === 'INVALID_TRANSITION',
+    );
+
+    // 2. Customer attempting to archive a submission -> FORBIDDEN_ACTOR
+    await assert.rejects(() => h.workflowService.archiveSubmission(custA, created.submission.id), AuthorizationError);
+
+    const auditRows = await h.store.driver
+      .prepare(
+        `SELECT actor_user_id, summary, metadata_json
+         FROM audit_events
+         WHERE target_project_id = ? AND action = 'submission.invalid_transition_rejected'
+         ORDER BY rowid ASC`,
+      )
+      .bind(project.id)
+      .all<{ actor_user_id: string; summary: string; metadata_json: string }>();
+
+    assert.equal(auditRows.length, 2);
+
+    const staffMeta = JSON.parse(auditRows[0].metadata_json) as Record<string, unknown>;
+    assert.equal(auditRows[0].actor_user_id, staff.userId);
+    assert.match(auditRows[0].summary, /^Rejected archive transition on /);
+    assert.equal(staffMeta.submissionId, created.submission.id);
+    assert.equal(staffMeta.currentState, 'submitted_awaiting_review');
+    assert.equal(staffMeta.errorCode, 'INVALID_TRANSITION');
+
+    const custMeta = JSON.parse(auditRows[1].metadata_json) as Record<string, unknown>;
+    assert.equal(auditRows[1].actor_user_id, custA.userId);
+    assert.match(auditRows[1].summary, /^Rejected archive transition on /);
+    assert.equal(custMeta.submissionId, created.submission.id);
+    assert.equal(custMeta.currentState, 'submitted_awaiting_review');
+    assert.equal(custMeta.errorCode, 'FORBIDDEN_ACTOR');
+  } finally {
+    h.cleanup();
+  }
+});

@@ -2033,37 +2033,69 @@ export class SubmissionWorkflowService {
   // 5. STATE TRANSITIONS: START REVIEW, ASSIGN, DECIDE, WITHDRAW, ARCHIVE
   // ============================================================================
 
-  async startTechnicalReview(
-    actor: ActorIdentity,
-    submissionId: string,
-    options?: { expectedStateVersion?: number; idempotencyKey?: string },
-  ): Promise<{ submission: EnrichedSubmissionSummary; decision: SubmissionReviewDecisionRecord }> {
-    this.assertActiveActor(actor);
-    await this.ensureMetaRowExistsForLegacySubmission(submissionId);
-    const current = await this.getSummaryByIdInternal(submissionId);
-    if (!current) {
+  private async requireSubmissionSummary(submissionId: string): Promise<EnrichedSubmissionSummary> {
+    const summary = await this.getSummaryByIdInternal(submissionId);
+    if (!summary) {
       throw new NotFoundError(`Submission "${submissionId}" not found.`);
     }
+    return summary;
+  }
 
-    // Check idempotency replay first
-    if (options?.idempotencyKey) {
-      const existingDec = await this.store.driver
-        .prepare('SELECT id FROM submission_review_decisions WHERE submission_id = ? AND idempotency_key = ?')
-        .bind(submissionId, options.idempotencyKey)
-        .first<{ id: string }>();
-      if (existingDec) {
-        const decisions = await this.listDecisionsInternal(submissionId);
-        const match = decisions.find((d) => d.id === existingDec.id) ?? decisions[0];
-        return { submission: current, decision: match };
-      }
+  private async loadSubmissionForTransition(submissionId: string): Promise<EnrichedSubmissionSummary> {
+    await this.ensureMetaRowExistsForLegacySubmission(submissionId);
+    return this.requireSubmissionSummary(submissionId);
+  }
+
+  private async findIdempotentDecisionReplay(
+    submissionId: string,
+    idempotencyKey?: string,
+  ): Promise<SubmissionReviewDecisionRecord | null> {
+    if (!idempotencyKey) {
+      return null;
     }
+    const existingDec = await this.store.driver
+      .prepare('SELECT id FROM submission_review_decisions WHERE submission_id = ? AND idempotency_key = ?')
+      .bind(submissionId, idempotencyKey)
+      .first<{ id: string }>();
+    if (!existingDec) {
+      return null;
+    }
+    const decisions = await this.listDecisionsInternal(submissionId);
+    return decisions.find((d) => d.id === existingDec.id) ?? decisions[0];
+  }
 
+  private async reloadSubmissionWithDecision(
+    submissionId: string,
+    decisionId: string,
+  ): Promise<{ submission: EnrichedSubmissionSummary; decision: SubmissionReviewDecisionRecord }> {
+    const submission = await this.requireSubmissionSummary(submissionId);
+    const decisions = await this.listDecisionsInternal(submissionId);
+    return {
+      submission,
+      decision: decisions.find((d) => d.id === decisionId) ?? decisions[0],
+    };
+  }
+
+  private async validateTransitionOrReject(params: {
+    actor: ActorIdentity;
+    submissionId: string;
+    current: EnrichedSubmissionSummary;
+    trigger: SubmissionTransitionTrigger;
+    rationale?: string;
+    rejectionSummary: (errorMessage: string | undefined) => string;
+    extraRejectionMetadata?: Record<string, unknown>;
+    forbiddenFallbackMessage: string;
+    invalidFallbackMessage: string;
+  }): Promise<SubmissionWorkflowState> {
+    const { actor, submissionId, current, trigger, rationale } = params;
     const validation = validateSubmissionStateTransition({
       currentState: current.submissionState,
-      trigger: 'start_technical_review',
+      trigger,
       actorRole: actor.role,
+      actorBrandRole: actor.brandRole,
       actorOrganizationId: actor.organizationId,
       submissionOrganizationId: current.organizationId,
+      rationale,
     });
 
     if (!validation.allowed) {
@@ -2073,23 +2105,119 @@ export class SubmissionWorkflowService {
         organizationId: actor.organizationId,
         action: 'submission.invalid_transition_rejected',
         targetProjectId: current.projectId,
-        summary: `Rejected invalid transition start_technical_review on ${submissionId}: ${validation.errorMessage}`,
-        metadata: { submissionId, currentState: current.submissionState, errorCode: validation.errorCode },
+        summary: params.rejectionSummary(validation.errorMessage),
+        metadata: {
+          submissionId,
+          ...params.extraRejectionMetadata,
+          currentState: current.submissionState,
+          errorCode: validation.errorCode,
+        },
       });
       if (validation.errorCode === 'FORBIDDEN_ACTOR') {
-        throw new AuthorizationError(validation.errorMessage || 'Forbidden transition.');
+        throw new AuthorizationError(validation.errorMessage || params.forbiddenFallbackMessage);
       }
       throw new InvalidWorkflowTransitionError(
-        validation.errorMessage || 'Invalid workflow transition.',
+        validation.errorMessage || params.invalidFallbackMessage,
         validation.errorCode,
       );
     }
 
-    if (typeof options?.expectedStateVersion === 'number' && options.expectedStateVersion !== current.stateVersion) {
-      throw new OptimisticConcurrencyError(
-        `Submission state changed concurrently (expected version ${options.expectedStateVersion}, current ${current.stateVersion}). Refresh before retrying.`,
-      );
+    return validation.nextState;
+  }
+
+  private assertExpectedStateVersion(
+    expectedStateVersion: number | undefined,
+    currentStateVersion: number,
+    buildMessage?: (expected: number, current: number) => string,
+  ): void {
+    if (typeof expectedStateVersion === 'number' && expectedStateVersion !== currentStateVersion) {
+      const message = buildMessage
+        ? buildMessage(expectedStateVersion, currentStateVersion)
+        : `Submission state changed concurrently (expected version ${expectedStateVersion}, current ${currentStateVersion}).`;
+      throw new OptimisticConcurrencyError(message);
     }
+  }
+
+  private buildGuardedDecisionInsertStatement(params: {
+    decisionId: string;
+    submissionId: string;
+    current: EnrichedSubmissionSummary;
+    actor: ActorIdentity;
+    decision: SubmissionReviewDecisionRecord['decision'];
+    toState: SubmissionWorkflowState;
+    rationale: string;
+    associatedFeedbackIdsJson?: string;
+    idempotencyKey?: string | null;
+    createdAt: string;
+  }): ID1PreparedStatement {
+    return this.store.driver
+      .prepare(
+        `INSERT INTO submission_review_decisions (
+          id, submission_id, project_id, organization_id, reviewer_user_id,
+          reviewer_name, reviewer_role, decision, from_state, to_state,
+          rationale, associated_feedback_ids_json, idempotency_key, created_at
+        ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE changes() = 1`,
+      )
+      .bind(
+        params.decisionId,
+        params.submissionId,
+        params.current.projectId,
+        params.current.organizationId,
+        params.actor.userId,
+        params.actor.displayName,
+        params.actor.role,
+        params.decision,
+        params.current.submissionState,
+        params.toState,
+        params.rationale,
+        params.associatedFeedbackIdsJson ?? '[]',
+        params.idempotencyKey ?? null,
+        params.createdAt,
+      );
+  }
+
+  private async executeGuardedTransitionBatch(
+    statements: ID1PreparedStatement[],
+    concurrencyMessage: string,
+  ): Promise<void> {
+    const results = await this.store.driver.batch(statements);
+    if (Number(results[0].changes) === 0) {
+      throw new OptimisticConcurrencyError(concurrencyMessage);
+    }
+  }
+
+  async startTechnicalReview(
+    actor: ActorIdentity,
+    submissionId: string,
+    options?: { expectedStateVersion?: number; idempotencyKey?: string },
+  ): Promise<{ submission: EnrichedSubmissionSummary; decision: SubmissionReviewDecisionRecord }> {
+    this.assertActiveActor(actor);
+    const current = await this.loadSubmissionForTransition(submissionId);
+
+    // Check idempotency replay first
+    const replayDecision = await this.findIdempotentDecisionReplay(submissionId, options?.idempotencyKey);
+    if (replayDecision) {
+      return { submission: current, decision: replayDecision };
+    }
+
+    await this.validateTransitionOrReject({
+      actor,
+      submissionId,
+      current,
+      trigger: 'start_technical_review',
+      rejectionSummary: (errorMessage) =>
+        `Rejected invalid transition start_technical_review on ${submissionId}: ${errorMessage}`,
+      forbiddenFallbackMessage: 'Forbidden transition.',
+      invalidFallbackMessage: 'Invalid workflow transition.',
+    });
+
+    this.assertExpectedStateVersion(
+      options?.expectedStateVersion,
+      current.stateVersion,
+      (expected, currentVersion) =>
+        `Submission state changed concurrently (expected version ${expected}, current ${currentVersion}). Refresh before retrying.`,
+    );
 
     const now = new Date().toISOString();
     const decisionId = `dec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -2097,48 +2225,34 @@ export class SubmissionWorkflowService {
     const assignName = current.assignedReviewerName ?? actor.displayName;
     const assignedAt = current.assignedAt ?? now;
 
-    const results = await this.store.driver.batch([
-      this.store.driver
-        .prepare(
-          `UPDATE submission_records_meta
-           SET submission_state = 'in_technical_review',
-               assigned_reviewer_user_id = ?,
-               assigned_reviewer_name = ?,
-               assigned_at = ?,
-               state_version = state_version + 1,
-               updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`,
-        )
-        .bind(assignUserId, assignName, assignedAt, now, submissionId, current.stateVersion),
-      this.store.driver
-        .prepare(
-          `INSERT INTO submission_review_decisions (
-            id, submission_id, project_id, organization_id, reviewer_user_id,
-            reviewer_name, reviewer_role, decision, from_state, to_state,
-            rationale, associated_feedback_ids_json, idempotency_key, created_at
-          ) SELECT ?, ?, ?, ?, ?, ?, ?, 'review_started', ?, 'in_technical_review', ?, '[]', ?, ?
-            WHERE changes() = 1`,
-        )
-        .bind(
+    await this.executeGuardedTransitionBatch(
+      [
+        this.store.driver
+          .prepare(
+            `UPDATE submission_records_meta
+             SET submission_state = 'in_technical_review',
+                 assigned_reviewer_user_id = ?,
+                 assigned_reviewer_name = ?,
+                 assigned_at = ?,
+                 state_version = state_version + 1,
+                 updated_at = ?
+             WHERE submission_id = ? AND state_version = ?`,
+          )
+          .bind(assignUserId, assignName, assignedAt, now, submissionId, current.stateVersion),
+        this.buildGuardedDecisionInsertStatement({
           decisionId,
           submissionId,
-          current.projectId,
-          current.organizationId,
-          actor.userId,
-          actor.displayName,
-          actor.role,
-          current.submissionState,
-          `Technical review started by ${actor.displayName}.`,
-          options?.idempotencyKey ?? null,
-          now,
-        ),
-    ]);
-
-    if (Number(results[0].changes) === 0) {
-      throw new OptimisticConcurrencyError(
-        'Submission was updated concurrently by another reviewer. Refresh and retry.',
-      );
-    }
+          current,
+          actor,
+          decision: 'review_started',
+          toState: 'in_technical_review',
+          rationale: `Technical review started by ${actor.displayName}.`,
+          idempotencyKey: options?.idempotencyKey ?? null,
+          createdAt: now,
+        }),
+      ],
+      'Submission was updated concurrently by another reviewer. Refresh and retry.',
+    );
 
     await this.store.recordEvent({
       actorUserId: actor.userId,
@@ -2162,15 +2276,7 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:review_started:${submissionId}:${decisionId}`,
     });
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
-    const decisions = await this.listDecisionsInternal(submissionId);
-    return {
-      submission: updated,
-      decision: decisions.find((d) => d.id === decisionId) ?? decisions[0],
-    };
+    return this.reloadSubmissionWithDecision(submissionId, decisionId);
   }
 
   async assignReviewer(
@@ -2184,17 +2290,8 @@ export class SubmissionWorkflowService {
     }
 
     const input = AssignReviewerRequestSchema.parse(rawInput);
-    await this.ensureMetaRowExistsForLegacySubmission(submissionId);
-    const current = await this.getSummaryByIdInternal(submissionId);
-    if (!current) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
-
-    if (typeof input.expectedStateVersion === 'number' && input.expectedStateVersion !== current.stateVersion) {
-      throw new OptimisticConcurrencyError(
-        `Submission state changed concurrently (expected version ${input.expectedStateVersion}, current ${current.stateVersion}).`,
-      );
-    }
+    const current = await this.loadSubmissionForTransition(submissionId);
+    this.assertExpectedStateVersion(input.expectedStateVersion, current.stateVersion);
 
     // The reviewer's identity and name always come from the server, never from the request
     // (OWASP Authorization Cheat Sheet). `input.reviewerName` is accepted for older callers and ignored.
@@ -2224,56 +2321,41 @@ export class SubmissionWorkflowService {
 
     // Save only if nobody changed the submission since it was read. The history entry is written
     // only when that save changed a row (`changes() = 1`), so a lost race leaves no stray record.
-    const results = await this.store.driver.batch([
-      this.store.driver
-        .prepare(
-          `UPDATE submission_records_meta
-           SET assigned_reviewer_user_id = ?,
-               assigned_reviewer_name = ?,
-               assigned_at = ?,
-               state_version = state_version + 1,
-               updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`,
-        )
-        .bind(
-          input.reviewerUserId,
-          input.reviewerUserId ? resolvedReviewerName : null,
-          input.reviewerUserId ? now : null,
-          now,
-          submissionId,
-          current.stateVersion,
-        ),
-      this.store.driver
-        .prepare(
-          `INSERT INTO submission_review_decisions (
-            id, submission_id, project_id, organization_id, reviewer_user_id,
-            reviewer_name, reviewer_role, decision, from_state, to_state,
-            rationale, associated_feedback_ids_json, idempotency_key, created_at
-          ) SELECT ?, ?, ?, ?, ?, ?, ?, 'reassigned', ?, ?, ?, '[]', NULL, ?
-            WHERE changes() = 1`,
-        )
-        .bind(
+    await this.executeGuardedTransitionBatch(
+      [
+        this.store.driver
+          .prepare(
+            `UPDATE submission_records_meta
+             SET assigned_reviewer_user_id = ?,
+                 assigned_reviewer_name = ?,
+                 assigned_at = ?,
+                 state_version = state_version + 1,
+                 updated_at = ?
+             WHERE submission_id = ? AND state_version = ?`,
+          )
+          .bind(
+            input.reviewerUserId,
+            input.reviewerUserId ? resolvedReviewerName : null,
+            input.reviewerUserId ? now : null,
+            now,
+            submissionId,
+            current.stateVersion,
+          ),
+        this.buildGuardedDecisionInsertStatement({
           decisionId,
           submissionId,
-          current.projectId,
-          current.organizationId,
-          actor.userId,
-          actor.displayName,
-          actor.role,
-          current.submissionState,
-          current.submissionState,
-          input.reviewerUserId
+          current,
+          actor,
+          decision: 'reassigned',
+          toState: current.submissionState,
+          rationale: input.reviewerUserId
             ? `Assigned to ${resolvedReviewerName}${input.note ? `: ${input.note}` : ''}`
             : `Unassigned reviewer${input.note ? `: ${input.note}` : ''}`,
-          now,
-        ),
-    ]);
-
-    if (Number(results[0].changes) === 0) {
-      throw new OptimisticConcurrencyError(
-        'Submission was updated concurrently by another reviewer. Refresh and retry.',
-      );
-    }
+          createdAt: now,
+        }),
+      ],
+      'Submission was updated concurrently by another reviewer. Refresh and retry.',
+    );
 
     await this.store.recordEvent({
       actorUserId: actor.userId,
@@ -2305,11 +2387,7 @@ export class SubmissionWorkflowService {
       });
     }
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
-    return updated;
+    return this.requireSubmissionSummary(submissionId);
   }
 
   async recordReviewDecision(
@@ -2324,70 +2402,39 @@ export class SubmissionWorkflowService {
     this.assertActiveActor(actor);
     const input = RecordReviewDecisionRequestSchema.parse(rawInput);
 
-    await this.ensureMetaRowExistsForLegacySubmission(submissionId);
-    const current = await this.getSummaryByIdInternal(submissionId);
-    if (!current) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
+    const current = await this.loadSubmissionForTransition(submissionId);
 
     // 1. Check idempotency key replay
-    if (input.idempotencyKey) {
-      const existingDec = await this.store.driver
-        .prepare('SELECT id FROM submission_review_decisions WHERE submission_id = ? AND idempotency_key = ?')
-        .bind(submissionId, input.idempotencyKey)
-        .first<{ id: string }>();
-      if (existingDec) {
-        const decisions = await this.listDecisionsInternal(submissionId);
-        const match = decisions.find((d) => d.id === existingDec.id) ?? decisions[0];
-        return { submission: current, decision: match, idempotentReplay: true };
-      }
+    const replayDecision = await this.findIdempotentDecisionReplay(submissionId, input.idempotencyKey);
+    if (replayDecision) {
+      return { submission: current, decision: replayDecision, idempotentReplay: true };
     }
 
     // 2. Validate state machine transition server-side
     const trigger = mapDecisionActionToTrigger(input.decision);
-    const validation = validateSubmissionStateTransition({
-      currentState: current.submissionState,
+    const nextState = await this.validateTransitionOrReject({
+      actor,
+      submissionId,
+      current,
       trigger,
-      actorRole: actor.role,
-      actorOrganizationId: actor.organizationId,
-      submissionOrganizationId: current.organizationId,
       rationale: input.rationale,
+      rejectionSummary: (errorMessage) =>
+        `Rejected invalid decision "${input.decision}" from "${current.submissionState}" on ${submissionId}: ${errorMessage}`,
+      extraRejectionMetadata: { requestedDecision: input.decision },
+      forbiddenFallbackMessage: 'Unauthorized review decision.',
+      invalidFallbackMessage: 'Invalid review transition.',
     });
 
-    if (!validation.allowed) {
-      await this.store.recordEvent({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'submission.invalid_transition_rejected',
-        targetProjectId: current.projectId,
-        summary: `Rejected invalid decision "${input.decision}" from "${current.submissionState}" on ${submissionId}: ${validation.errorMessage}`,
-        metadata: {
-          submissionId,
-          requestedDecision: input.decision,
-          currentState: current.submissionState,
-          errorCode: validation.errorCode,
-        },
-      });
-      if (validation.errorCode === 'FORBIDDEN_ACTOR') {
-        throw new AuthorizationError(validation.errorMessage || 'Unauthorized review decision.');
-      }
-      throw new InvalidWorkflowTransitionError(
-        validation.errorMessage || 'Invalid review transition.',
-        validation.errorCode,
-      );
-    }
-
     // 3. Optimistic concurrency check against concurrent reviewers (Prompt 09 §20)
-    if (typeof input.expectedStateVersion === 'number' && input.expectedStateVersion !== current.stateVersion) {
-      throw new OptimisticConcurrencyError(
-        `Submission was modified concurrently (expected stateVersion ${input.expectedStateVersion}, current ${current.stateVersion}). Refresh to inspect the latest review state before submitting your decision.`,
-      );
-    }
+    this.assertExpectedStateVersion(
+      input.expectedStateVersion,
+      current.stateVersion,
+      (expected, currentVersion) =>
+        `Submission was modified concurrently (expected stateVersion ${expected}, current ${currentVersion}). Refresh to inspect the latest review state before submitting your decision.`,
+    );
 
     const now = new Date().toISOString();
     const decisionId = `dec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const nextState = validation.nextState;
     const legacyReviewStatus = mapWorkflowStateToLegacyReviewStatus(nextState);
 
     // Append legacy feedback entry for backward compatibility
@@ -2424,31 +2471,18 @@ export class SubmissionWorkflowService {
         .bind(nextState, actor.userId, actor.displayName, now, now, submissionId, current.stateVersion),
       // The history entry is written only when the guarded save above changed a row, and the
       // legacy status below changes only when that entry exists, so a lost race writes nothing.
-      this.store.driver
-        .prepare(
-          `INSERT INTO submission_review_decisions (
-            id, submission_id, project_id, organization_id, reviewer_user_id,
-            reviewer_name, reviewer_role, decision, from_state, to_state,
-            rationale, associated_feedback_ids_json, idempotency_key, created_at
-          ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-            WHERE changes() = 1`,
-        )
-        .bind(
-          decisionId,
-          submissionId,
-          current.projectId,
-          current.organizationId,
-          actor.userId,
-          actor.displayName,
-          actor.role,
-          input.decision,
-          current.submissionState,
-          nextState,
-          input.rationale.trim(),
-          JSON.stringify(input.associatedFeedbackIds),
-          input.idempotencyKey ?? null,
-          now,
-        ),
+      this.buildGuardedDecisionInsertStatement({
+        decisionId,
+        submissionId,
+        current,
+        actor,
+        decision: input.decision,
+        toState: nextState,
+        rationale: input.rationale.trim(),
+        associatedFeedbackIdsJson: JSON.stringify(input.associatedFeedbackIds),
+        idempotencyKey: input.idempotencyKey ?? null,
+        createdAt: now,
+      }),
       this.store.driver
         .prepare(
           `UPDATE submissions
@@ -2458,12 +2492,10 @@ export class SubmissionWorkflowService {
         .bind(legacyReviewStatus, JSON.stringify(legacyFeedback), submissionId, decisionId),
     ];
 
-    const results = await this.store.driver.batch(batchStmts);
-    if (Number(results[0].changes) === 0) {
-      throw new OptimisticConcurrencyError(
-        'Concurrent review update detected. Reload the submission and verify the latest decision.',
-      );
-    }
+    await this.executeGuardedTransitionBatch(
+      batchStmts,
+      'Concurrent review update detected. Reload the submission and verify the latest decision.',
+    );
 
     await this.store.recordEvent({
       actorUserId: actor.userId,
@@ -2509,14 +2541,9 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:decision:${submissionId}:${decisionId}`,
     });
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
-    const decisions = await this.listDecisionsInternal(submissionId);
+    const reloaded = await this.reloadSubmissionWithDecision(submissionId, decisionId);
     return {
-      submission: updated,
-      decision: decisions.find((d) => d.id === decisionId) ?? decisions[0],
+      ...reloaded,
       idempotentReplay: false,
     };
   }
@@ -2528,90 +2555,52 @@ export class SubmissionWorkflowService {
   ): Promise<EnrichedSubmissionSummary> {
     this.assertActiveActor(actor);
     const input = WithdrawSubmissionRequestSchema.parse(rawInput);
-    await this.ensureMetaRowExistsForLegacySubmission(submissionId);
-    const current = await this.getSummaryByIdInternal(submissionId);
-    if (!current) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
+    const current = await this.loadSubmissionForTransition(submissionId);
 
-    const validation = validateSubmissionStateTransition({
-      currentState: current.submissionState,
+    await this.validateTransitionOrReject({
+      actor,
+      submissionId,
+      current,
       trigger: 'withdraw_submission',
-      actorRole: actor.role,
-      actorBrandRole: actor.brandRole,
-      actorOrganizationId: actor.organizationId,
-      submissionOrganizationId: current.organizationId,
       rationale: input.reason,
+      rejectionSummary: (errorMessage) => `Rejected submission withdrawal on ${submissionId}: ${errorMessage}`,
+      forbiddenFallbackMessage: 'Only the owning customer can withdraw a submission.',
+      invalidFallbackMessage: 'Cannot withdraw submission from its current state.',
     });
 
-    if (!validation.allowed) {
-      await this.store.recordEvent({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'submission.invalid_transition_rejected',
-        targetProjectId: current.projectId,
-        summary: `Rejected submission withdrawal on ${submissionId}: ${validation.errorMessage}`,
-        metadata: { submissionId, currentState: current.submissionState, errorCode: validation.errorCode },
-      });
-      if (validation.errorCode === 'FORBIDDEN_ACTOR') {
-        throw new AuthorizationError(validation.errorMessage || 'Only the owning customer can withdraw a submission.');
-      }
-      throw new InvalidWorkflowTransitionError(
-        validation.errorMessage || 'Cannot withdraw submission from its current state.',
-        validation.errorCode,
-      );
-    }
-
-    if (typeof input.expectedStateVersion === 'number' && input.expectedStateVersion !== current.stateVersion) {
-      throw new OptimisticConcurrencyError(
-        `Submission state changed concurrently (expected version ${input.expectedStateVersion}, current ${current.stateVersion}).`,
-      );
-    }
+    this.assertExpectedStateVersion(input.expectedStateVersion, current.stateVersion);
 
     const now = new Date().toISOString();
     const decisionId = `dec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
-    const results = await this.store.driver.batch([
-      this.store.driver
-        .prepare(
-          `UPDATE submission_records_meta
-           SET submission_state = 'withdrawn',
-               withdrawn_at = ?,
-               withdrawn_by_user_id = ?,
-               withdrawal_reason = ?,
-               retention_policy_state = 'retained_immutable',
-               state_version = state_version + 1,
-               updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`,
-        )
-        .bind(now, actor.userId, input.reason.trim(), now, submissionId, current.stateVersion),
-      this.store.driver
-        .prepare(
-          `INSERT INTO submission_review_decisions (
-            id, submission_id, project_id, organization_id, reviewer_user_id,
-            reviewer_name, reviewer_role, decision, from_state, to_state,
-            rationale, associated_feedback_ids_json, idempotency_key, created_at
-          ) SELECT ?, ?, ?, ?, ?, ?, ?, 'withdrawn', ?, 'withdrawn', ?, '[]', NULL, ?
-            WHERE changes() = 1`,
-        )
-        .bind(
+    await this.executeGuardedTransitionBatch(
+      [
+        this.store.driver
+          .prepare(
+            `UPDATE submission_records_meta
+             SET submission_state = 'withdrawn',
+                 withdrawn_at = ?,
+                 withdrawn_by_user_id = ?,
+                 withdrawal_reason = ?,
+                 retention_policy_state = 'retained_immutable',
+                 state_version = state_version + 1,
+                 updated_at = ?
+             WHERE submission_id = ? AND state_version = ?`,
+          )
+          .bind(now, actor.userId, input.reason.trim(), now, submissionId, current.stateVersion),
+        this.buildGuardedDecisionInsertStatement({
           decisionId,
           submissionId,
-          current.projectId,
-          current.organizationId,
-          actor.userId,
-          actor.displayName,
-          actor.role,
-          current.submissionState,
-          input.reason.trim(),
-          now,
-        ),
-    ]);
-
-    if (Number(results[0].changes) === 0) {
-      throw new OptimisticConcurrencyError('Submission changed concurrently. Refresh and retry.');
-    }
+          current,
+          actor,
+          decision: 'withdrawn',
+          toState: 'withdrawn',
+          rationale: input.reason.trim(),
+          createdAt: now,
+        }),
+      ],
+      'Submission changed concurrently. Refresh and retry.',
+    );
 
     await this.store.recordEvent({
       actorUserId: actor.userId,
@@ -2635,11 +2624,7 @@ export class SubmissionWorkflowService {
       idempotencyKey: `notif:withdrawn:${submissionId}:${decisionId}`,
     });
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
-    return updated;
+    return this.requireSubmissionSummary(submissionId);
   }
 
   async archiveSubmission(
@@ -2648,87 +2633,48 @@ export class SubmissionWorkflowService {
     options?: { note?: string; expectedStateVersion?: number },
   ): Promise<EnrichedSubmissionSummary> {
     this.assertActiveActor(actor);
-    await this.ensureMetaRowExistsForLegacySubmission(submissionId);
-    const current = await this.getSummaryByIdInternal(submissionId);
-    if (!current) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
+    const current = await this.loadSubmissionForTransition(submissionId);
 
-    const validation = validateSubmissionStateTransition({
-      currentState: current.submissionState,
+    await this.validateTransitionOrReject({
+      actor,
+      submissionId,
+      current,
       trigger: 'archive_submission',
-      actorRole: actor.role,
-      actorOrganizationId: actor.organizationId,
-      submissionOrganizationId: current.organizationId,
+      rejectionSummary: (errorMessage) => `Rejected archive transition on ${submissionId}: ${errorMessage}`,
+      forbiddenFallbackMessage: 'Only RUN APPAREL staff/admin may archive submissions.',
+      invalidFallbackMessage: 'Cannot archive submission from its current state.',
     });
 
-    if (!validation.allowed) {
-      await this.store.recordEvent({
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        organizationId: actor.organizationId,
-        action: 'submission.invalid_transition_rejected',
-        targetProjectId: current.projectId,
-        summary: `Rejected archive transition on ${submissionId}: ${validation.errorMessage}`,
-        metadata: { submissionId, currentState: current.submissionState },
-      });
-      if (validation.errorCode === 'FORBIDDEN_ACTOR') {
-        throw new AuthorizationError(
-          validation.errorMessage || 'Only RUN APPAREL staff/admin may archive submissions.',
-        );
-      }
-      throw new InvalidWorkflowTransitionError(
-        validation.errorMessage || 'Cannot archive submission from its current state.',
-        validation.errorCode,
-      );
-    }
-
-    if (typeof options?.expectedStateVersion === 'number' && options.expectedStateVersion !== current.stateVersion) {
-      throw new OptimisticConcurrencyError(
-        `Submission state changed concurrently (expected version ${options.expectedStateVersion}, current ${current.stateVersion}).`,
-      );
-    }
+    this.assertExpectedStateVersion(options?.expectedStateVersion, current.stateVersion);
 
     const now = new Date().toISOString();
     const decisionId = `dec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
-    const results = await this.store.driver.batch([
-      this.store.driver
-        .prepare(
-          `UPDATE submission_records_meta
-           SET submission_state = 'archived',
-               retention_policy_state = 'archived_retained',
-               state_version = state_version + 1,
-               updated_at = ?
-           WHERE submission_id = ? AND state_version = ?`,
-        )
-        .bind(now, submissionId, current.stateVersion),
-      this.store.driver
-        .prepare(
-          `INSERT INTO submission_review_decisions (
-            id, submission_id, project_id, organization_id, reviewer_user_id,
-            reviewer_name, reviewer_role, decision, from_state, to_state,
-            rationale, associated_feedback_ids_json, idempotency_key, created_at
-          ) SELECT ?, ?, ?, ?, ?, ?, ?, 'archived', ?, 'archived', ?, '[]', NULL, ?
-            WHERE changes() = 1`,
-        )
-        .bind(
+    await this.executeGuardedTransitionBatch(
+      [
+        this.store.driver
+          .prepare(
+            `UPDATE submission_records_meta
+             SET submission_state = 'archived',
+                 retention_policy_state = 'archived_retained',
+                 state_version = state_version + 1,
+                 updated_at = ?
+             WHERE submission_id = ? AND state_version = ?`,
+          )
+          .bind(now, submissionId, current.stateVersion),
+        this.buildGuardedDecisionInsertStatement({
           decisionId,
           submissionId,
-          current.projectId,
-          current.organizationId,
-          actor.userId,
-          actor.displayName,
-          actor.role,
-          current.submissionState,
-          options?.note?.trim() || 'Archived from active review queue; immutable snapshot retained.',
-          now,
-        ),
-    ]);
-
-    if (Number(results[0].changes) === 0) {
-      throw new OptimisticConcurrencyError('Submission changed concurrently. Refresh and retry.');
-    }
+          current,
+          actor,
+          decision: 'archived',
+          toState: 'archived',
+          rationale: options?.note?.trim() || 'Archived from active review queue; immutable snapshot retained.',
+          createdAt: now,
+        }),
+      ],
+      'Submission changed concurrently. Refresh and retry.',
+    );
 
     await this.store.recordEvent({
       actorUserId: actor.userId,
@@ -2740,11 +2686,7 @@ export class SubmissionWorkflowService {
       metadata: { submissionId },
     });
 
-    const updated = await this.getSummaryByIdInternal(submissionId);
-    if (!updated) {
-      throw new NotFoundError(`Submission "${submissionId}" not found.`);
-    }
-    return updated;
+    return this.requireSubmissionSummary(submissionId);
   }
 
   // ============================================================================
