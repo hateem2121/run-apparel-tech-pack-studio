@@ -1248,6 +1248,9 @@ const AuditActionSchema = z.enum([
   'library.asset_uploaded',
   'library.asset_downloaded',
   'library.item_propagated',
+  'workspace.care_symbol_pack_saved',
+  'workspace.care_symbol_source_changed',
+  'workspace.care_symbol_pack_deleted',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 

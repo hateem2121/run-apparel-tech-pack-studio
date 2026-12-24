@@ -146,6 +146,14 @@ function renderBlock(
       return `
         <h3 dir="auto">${renderText(block.title)}</h3>
         <ul>${block.items.map((item) => `<li dir="auto">${renderText(item.caption)}${item.subcaption ? ` — ${renderText(item.subcaption)}` : ''}</li>`).join('')}</ul>`;
+    case 'care_symbol_strip':
+      return `
+        <h3 dir="auto">${renderText(block.title)}</h3>
+        <p class="detail" dir="auto">${renderText(block.strip.sourceBadge)}</p>
+        <ul>${block.strip.symbols.map((sym) => `<li dir="auto">${renderText(sym.accessibleLabel)}</li>`).join('')}</ul>
+        <p dir="auto">${renderText(block.ftcText)}</p>
+        ${block.iso3758SymbolNote ? `<p class="detail" dir="auto">ISO 3758 note: ${renderText(block.iso3758SymbolNote)}</p>` : ''}
+        <p class="detail" dir="auto">${renderText(block.strip.legalNotice)}</p>`;
   }
 }
 

@@ -1,3 +1,4 @@
+import type { CareSymbolDomain, CareSymbolSource, WorkspaceCareSymbolPack } from '../domain/careSymbols';
 import type { CostingSheetLike, StoredCosting } from '../domain/costingSchemas';
 import type { FactoryComment, FactoryCommentMention } from '../domain/factoryCommentSchemas';
 import type { FactoryEngineeringOverlay, StoredFactoryOverlayRecord } from '../domain/factoryOverlaySchemas';
@@ -1256,6 +1257,37 @@ export const techPackApiClient = {
 
   deletePdfPreset(presetId: string) {
     return apiRequest<{ deleted: boolean; presetId: string }>(`/api/v1/pdf-presets/${encodeURIComponent(presetId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  getCareSymbolPack() {
+    return apiRequest<{ pack: WorkspaceCareSymbolPack | null }>('/api/v1/workspace/care-symbol-pack');
+  },
+
+  saveCareSymbolPack(input: {
+    packName: string;
+    licenseHolder?: string;
+    licenseReference?: string;
+    licenseConfirmed: boolean;
+    activeSource?: CareSymbolSource;
+    glyphs: Partial<Record<CareSymbolDomain, string>>;
+  }) {
+    return apiRequest<{ pack: WorkspaceCareSymbolPack }>('/api/v1/workspace/care-symbol-pack', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  },
+
+  setCareSymbolSource(activeSource: CareSymbolSource) {
+    return apiRequest<{ pack: WorkspaceCareSymbolPack | null }>('/api/v1/workspace/care-symbol-pack/source', {
+      method: 'PATCH',
+      body: JSON.stringify({ activeSource }),
+    });
+  },
+
+  deleteCareSymbolPack() {
+    return apiRequest<{ deleted: boolean }>('/api/v1/workspace/care-symbol-pack', {
       method: 'DELETE',
     });
   },

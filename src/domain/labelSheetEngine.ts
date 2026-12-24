@@ -1,3 +1,8 @@
+import {
+  mapCareInstructionsToSymbols,
+  type ResolvedCareSymbolStrip,
+  type WorkspaceCareSymbolPack,
+} from './careSymbols';
 import type { CareInstructions, ComplianceProfile, EconomicOperator, TargetMarket } from './complianceSchemas';
 import { ComplianceProfileSchema, TARGET_MARKET_LABELS } from './complianceSchemas';
 import { EU_LABEL_LANGUAGES, EU_LANGUAGE_NAMES, type EuLabelLanguage } from './euFibreNames';
@@ -45,6 +50,7 @@ export interface LabelLine {
 interface LabelSheetSection {
   heading: string;
   lines: LabelLine[];
+  careSymbolStrip?: ResolvedCareSymbolStrip;
 }
 
 export interface MarketLabelSheet {
@@ -203,7 +209,11 @@ export function careToFtcWords(care: CareInstructions): string[] {
   return lines;
 }
 
-function careSection(care: CareInstructions | undefined, required: boolean): LabelSheetSection {
+function careSection(
+  care: CareInstructions | undefined,
+  required: boolean,
+  careSymbolPack?: WorkspaceCareSymbolPack | null,
+): LabelSheetSection {
   if (!care) {
     return {
       heading: 'Care',
@@ -218,7 +228,11 @@ function careSection(care: CareInstructions | undefined, required: boolean): Lab
   const lines: LabelLine[] = careToFtcWords(care).map((text) => ({ text, lang: 'en', status: 'ok' as const }));
   if (care.iso3758SymbolNote.trim())
     lines.push({ label: 'Symbols (ISO 3758)', text: care.iso3758SymbolNote.trim(), status: 'ok' });
-  return { heading: 'Care', lines };
+  return {
+    heading: 'Care',
+    lines,
+    careSymbolStrip: mapCareInstructionsToSymbols(care, careSymbolPack),
+  };
 }
 
 function euLanguages(profile: ComplianceProfile): EuLabelLanguage[] {
@@ -296,7 +310,11 @@ function title(value: string): string {
   return value ? value[0].toUpperCase() + value.slice(1) : value;
 }
 
-export function buildMarketLabelSheet(project: TechPackProject, market: TargetMarket): MarketLabelSheet {
+export function buildMarketLabelSheet(
+  project: TechPackProject,
+  market: TargetMarket,
+  careSymbolPack?: WorkspaceCareSymbolPack | null,
+): MarketLabelSheet {
   const profile = profileOf(project);
   const components = labelComponents(project);
   const missing: string[] = [];
@@ -388,7 +406,7 @@ export function buildMarketLabelSheet(project: TechPackProject, market: TargetMa
         heading: 'Origin (optional)',
         lines: [{ text: `Made in ${countryName(origin)}`, lang: 'en', status: 'ok' }],
       });
-    sections.push(careSection(profile.careInstructions, false));
+    sections.push(careSection(profile.careInstructions, false, careSymbolPack));
     if (market === 'UK')
       notes.push(
         'UK rules were not read at the source for this sheet; it follows the retained EU fibre names in English.',
@@ -435,7 +453,7 @@ export function buildMarketLabelSheet(project: TechPackProject, market: TargetMa
       });
       for (const line of tracking) if (!line.ok) missing.push(`Tracking label: ${line.label.toLowerCase()}`);
     }
-    sections.push(careSection(profile.careInstructions, true));
+    sections.push(careSection(profile.careInstructions, true, careSymbolPack));
     if (!profile.careInstructions) missing.push('Care instructions (16 CFR 423)');
     notes.push(
       'Fibres under 5% are shown as "other fiber(s)" unless they have a clear function, such as spandex (16 CFR 303.3).',
@@ -480,7 +498,7 @@ export function buildMarketLabelSheet(project: TechPackProject, market: TargetMa
         heading: 'Origin (only needed with an import claim)',
         lines: [{ text: `Made in ${countryName(origin)}`, lang: 'en', status: 'ok' }],
       });
-    sections.push(careSection(profile.careInstructions, false));
+    sections.push(careSection(profile.careInstructions, false, careSymbolPack));
   }
 
   if (market === 'SA' || market === 'AE') {
@@ -561,7 +579,7 @@ export function buildMarketLabelSheet(project: TechPackProject, market: TargetMa
       if (!importer) missing.push('UAE importer name and address');
       notes.push('UAE rules were not read at the source; this sheet uses the Saudi (SASO) Arabic fibre names.');
     }
-    sections.push(careSection(profile.careInstructions, true));
+    sections.push(careSection(profile.careInstructions, true, careSymbolPack));
     if (!profile.careInstructions) missing.push('Care instructions (words or symbols)');
     notes.push(
       arabicReviewed
@@ -584,8 +602,11 @@ export function buildMarketLabelSheet(project: TechPackProject, market: TargetMa
   return { market, title: `${TARGET_MARKET_LABELS[market]} label`, sections, missing, notes };
 }
 
-export function buildLabelSheets(project: TechPackProject): MarketLabelSheet[] {
-  return profileOf(project).targetMarkets.map((market) => buildMarketLabelSheet(project, market));
+export function buildLabelSheets(
+  project: TechPackProject,
+  careSymbolPack?: WorkspaceCareSymbolPack | null,
+): MarketLabelSheet[] {
+  return profileOf(project).targetMarkets.map((market) => buildMarketLabelSheet(project, market, careSymbolPack));
 }
 
 export function labelSheetFindings(project: TechPackProject): Array<{

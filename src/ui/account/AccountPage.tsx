@@ -1,5 +1,10 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Form } from 'react-aria-components';
+import {
+  CARE_SYMBOL_LEGAL_NOTICE,
+  CARE_SYMBOL_SOURCE_BADGES,
+  type WorkspaceCareSymbolPack,
+} from '../../domain/careSymbols';
 import type { BrandRole } from '../../domain/schemas';
 import { techPackApiClient } from '../../services/apiClient';
 import type {
@@ -17,6 +22,7 @@ import { StatusChip } from '../components/StatusChip';
 import { StatusMessage } from '../components/StatusMessage';
 import { TextField } from '../components/TextField';
 import { ACCOUNT, THEME } from '../copy/terms';
+import { LicensedCarePackSheet } from '../editor/sewing/LicensedCarePackSheet';
 import { parseThemeChoice, THEME_OPTIONS, useThemeChoice } from '../theme/themePreference';
 import { type EmailDeliveryMode, ResetForm } from './SignInPage';
 
@@ -81,6 +87,28 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
   const [confirmRemoveMember, setConfirmRemoveMember] = useState<TeamMemberSummary | null>(null);
   const [confirmTransferMember, setConfirmTransferMember] = useState<TeamMemberSummary | null>(null);
   const teamHeadingRef = useRef<HTMLHeadingElement>(null);
+  const [careSymbolPack, setCareSymbolPack] = useState<WorkspaceCareSymbolPack | null>(null);
+  const [carePackOpen, setCarePackOpen] = useState(false);
+
+  const canManageCarePack =
+    actor.role === 'admin' ||
+    actor.role === 'staff' ||
+    (actor.role === 'customer' && (actor.isOrgOwner || actor.brandRole === 'owner'));
+
+  useEffect(() => {
+    let active = true;
+    techPackApiClient
+      .getCareSymbolPack()
+      .then((res) => {
+        if (active) setCareSymbolPack(res.pack);
+      })
+      .catch(() => {
+        // Fall back cleanly to neutral ASTM default
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const activeSeatCount = teamMembers.filter((member) => member.status === 'active').length;
 
@@ -690,6 +718,38 @@ export function AccountPage({ actor, authMode, emailDeliveryMode, onSignedOut, o
           )}
         </>
       )}
+
+      <section aria-labelledby="account-care-symbols" className="flex flex-col gap-3 rounded-card bg-surface p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 id="account-care-symbols" className="text-body font-semibold">
+              Care symbols
+            </h2>
+            <p className="text-label text-muted">
+              Choose the care symbol set shown on your tech packs, label sheets and factory PDFs.
+            </p>
+          </div>
+          <Button size="small" onPress={() => setCarePackOpen(true)}>
+            {careSymbolPack ? 'Manage ISO 3758 pack' : 'Use licensed ISO 3758 pack'}
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-label">
+          <span className="inline-flex items-center rounded-full border border-line bg-raised px-2.5 py-1 font-mono text-label text-muted">
+            {careSymbolPack?.activeSource === 'licensed_iso3758' && careSymbolPack.licenseConfirmed
+              ? `${CARE_SYMBOL_SOURCE_BADGES.licensed_iso3758} · ${careSymbolPack.packName}`
+              : CARE_SYMBOL_SOURCE_BADGES.neutral_astm}
+          </span>
+        </div>
+        <p className="text-label text-muted">{CARE_SYMBOL_LEGAL_NOTICE}</p>
+      </section>
+
+      <LicensedCarePackSheet
+        isOpen={carePackOpen}
+        pack={careSymbolPack}
+        canManage={canManageCarePack}
+        onPackChange={setCareSymbolPack}
+        onClose={() => setCarePackOpen(false)}
+      />
 
       <section aria-labelledby="account-appearance" className="flex flex-col gap-3 rounded-card bg-surface p-5">
         <h2 id="account-appearance" className="text-body font-semibold">

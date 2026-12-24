@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { mapCareInstructionsToSymbols, type WorkspaceCareSymbolPack } from '../../../domain/careSymbols';
 import {
   BODY_DIMENSION_LABELS,
   BODY_DIMENSIONS,
@@ -21,7 +22,9 @@ import {
 } from '../../../domain/labelSheetEngine';
 import { sizeLabelLines } from '../../../domain/productSafetyEngine';
 import type { LabelPackagingSpec, TechPackProject } from '../../../domain/schemas';
+import { techPackApiClient } from '../../../services/apiClient';
 import { Button } from '../../components/Button';
+import { CareSymbolStrip } from '../../components/CareSymbolStrip';
 import { CheckboxRow } from '../../components/CheckboxRow';
 import { DecimalCellInput } from '../../components/DecimalField';
 import { MediaAttachmentStrip } from '../../components/MediaAttachmentStrip';
@@ -34,6 +37,7 @@ import { StatusMessage } from '../../components/StatusMessage';
 import { TextField } from '../../components/TextField';
 import { SEWING_STEP } from '../../copy/terms';
 import { VALIDATION_HIGHLIGHT_RING } from '../focusTarget';
+import { LicensedCarePackSheet } from './LicensedCarePackSheet';
 import {
   addLabelSpec,
   LABEL_TYPE_NAMES,
@@ -205,18 +209,21 @@ function CareSheet({
   project,
   isOpen,
   isReadOnly,
+  careSymbolPack,
   onChange,
   onClose,
 }: {
   project: TechPackProject;
   isOpen: boolean;
   isReadOnly: boolean;
+  careSymbolPack: WorkspaceCareSymbolPack | null;
   onChange(next: TechPackProject): void;
   onClose(): void;
 }) {
   if (!isOpen) return null;
   const profile = readComplianceProfile(project);
   const care = profile.careInstructions ?? CareInstructionsSchema.parse({});
+  const liveStrip = mapCareInstructionsToSymbols(care, careSymbolPack);
   const patchCare = (patch: Partial<CareInstructions>) =>
     onChange(
       updateComplianceProfile(
@@ -237,6 +244,14 @@ function CareSheet({
     >
       {(close) => (
         <div className="flex flex-col gap-6">
+          <div className="sticky top-0 z-10 -mx-1 flex flex-col gap-3 rounded-card border border-line bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-micro text-muted">{liveStrip.sourceBadge}</span>
+              <span className="text-micro text-muted">Updates live as you pick options below</span>
+            </div>
+            <CareSymbolStrip strip={liveStrip} variant="full" className="justify-between" />
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2">
             <Select
               label="Washing"
@@ -818,14 +833,35 @@ export function LabelsCareTab({
 }: LabelsCareTabProps) {
   const [editingLabelId, setEditingLabelId] = useState<string | null>(null);
   const [careOpen, setCareOpen] = useState(false);
+  const [licensedPackOpen, setLicensedPackOpen] = useState(false);
+  const [careSymbolPack, setCareSymbolPack] = useState<WorkspaceCareSymbolPack | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [sizeLabelsOpen, setSizeLabelsOpen] = useState(false);
   const [status, setStatus] = useState('');
 
+  useEffect(() => {
+    let active = true;
+    techPackApiClient
+      .getCareSymbolPack()
+      .then((res) => {
+        if (active) setCareSymbolPack(res.pack);
+      })
+      .catch(() => {
+        // Gracefully fall back to neutral ASTM symbols when offline or unauthenticated
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const profile = readComplianceProfile(project);
-  const sheets = useMemo(() => buildLabelSheets(project), [project]);
+  const sheets = useMemo(() => buildLabelSheets(project, careSymbolPack), [project, careSymbolPack]);
   const claims = useMemo(() => greenClaimFindings(project), [project]);
   const careWords = profile.careInstructions ? careToFtcWords(profile.careInstructions) : [];
+  const careStrip = useMemo(
+    () => (profile.careInstructions ? mapCareInstructionsToSymbols(profile.careInstructions, careSymbolPack) : null),
+    [profile.careInstructions, careSymbolPack],
+  );
   const editingLabelIndex = project.labelPackagingSpecs.findIndex((l) => l.id === editingLabelId);
   const editingLabel = editingLabelIndex >= 0 ? project.labelPackagingSpecs[editingLabelIndex] : null;
   const chosenSizeDims = profile.sizeLabel?.dimensions ?? [];
@@ -941,12 +977,29 @@ export function LabelsCareTab({
             </div>
           )}
         </div>
-        {profile.careInstructions ? (
-          <div className="rounded-card bg-raised p-4 text-label">
-            <p className="text-text">{careWords.join('. ') || 'Care instructions saved.'}</p>
-            {profile.careInstructions.iso3758SymbolNote && (
-              <p className="mt-1 text-muted">ISO 3758 symbols: {profile.careInstructions.iso3758SymbolNote}</p>
-            )}
+        {profile.careInstructions && careStrip ? (
+          <div className="rounded-card border border-line bg-raised p-4 text-label">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-4">
+              <CareSymbolStrip strip={careStrip} variant="full" />
+              <div className="flex flex-col items-end gap-2">
+                <span
+                  data-testid="care-symbol-source-badge"
+                  className="inline-flex items-center rounded-full border border-line bg-surface px-2.5 py-1 font-mono text-micro text-muted"
+                >
+                  {careStrip.sourceBadge}
+                </span>
+                <Button size="small" onPress={() => setLicensedPackOpen(true)}>
+                  {careSymbolPack ? 'Manage ISO 3758 pack' : 'Use licensed ISO 3758 pack'}
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5 pt-4">
+              <p className="text-text">{careWords.join('. ') || 'Care instructions saved.'}</p>
+              {profile.careInstructions.iso3758SymbolNote && (
+                <p className="text-muted">ISO 3758 symbols: {profile.careInstructions.iso3758SymbolNote}</p>
+              )}
+              <p className="text-micro text-muted">{careStrip.legalNotice}</p>
+            </div>
           </div>
         ) : (
           <p className="text-label text-muted">
@@ -991,6 +1044,9 @@ export function LabelsCareTab({
                   {sheet.sections.map((section) => (
                     <div key={section.heading} className="flex flex-col gap-1">
                       <h5 className="text-label font-semibold text-muted">{section.heading}</h5>
+                      {section.careSymbolStrip && (
+                        <CareSymbolStrip strip={section.careSymbolStrip} variant="compact" className="my-2" />
+                      )}
                       <ul className="flex flex-col gap-1 text-label">
                         {(() => {
                           const seen = new Map<string, number>();
@@ -1098,8 +1154,17 @@ export function LabelsCareTab({
         project={project}
         isOpen={careOpen}
         isReadOnly={isReadOnly}
+        careSymbolPack={careSymbolPack}
         onChange={onChange}
         onClose={() => setCareOpen(false)}
+      />
+
+      <LicensedCarePackSheet
+        isOpen={licensedPackOpen}
+        pack={careSymbolPack}
+        canManage={!isReadOnly}
+        onPackChange={setCareSymbolPack}
+        onClose={() => setLicensedPackOpen(false)}
       />
 
       <LabelDetailsSheet
