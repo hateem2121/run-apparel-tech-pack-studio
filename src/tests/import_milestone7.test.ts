@@ -3,14 +3,13 @@ import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import ExcelJS from 'exceljs';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { escapeCsvFormulaCell } from '../domain/excelExportEngine';
 import {
   applyImportPlanToProject,
   buildImportPreviewPlan,
   detectAndValidateImportFormat,
   executeNonAiOcr,
   hasSpreadsheetFormulaDangerPrefix,
-  neutralizeFormulaInjectionForExport,
-  parseCsvBuffer,
   parsePdfBuffer,
   parseSvgForImport,
   parseUploadedDocumentBuffer,
@@ -32,6 +31,17 @@ import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authServ
 import { backupRestoreService } from '../services/backupService';
 import { filterVisibleImportFields, withUniqueKeys } from '../ui/editor/import/importHelpers';
 import { must } from './testHelpers';
+
+function parseCsvForTest(buffer: Buffer, fileName = 'test.csv') {
+  return parseUploadedDocumentBuffer({
+    importSessionId: 'imp_test',
+    projectId: 'prj_test',
+    sourceAssetId: 'ast_test',
+    fileName,
+    mimeType: 'text/csv',
+    buffer,
+  });
+}
 
 test('Measurement input reads clear regional numbers and holds ambiguous separators', async () => {
   const read = (value: string) => readMeasurementNumber(normalizeMeasurementNumberText(value), 'auto');
@@ -330,19 +340,19 @@ test('A changed supplier blend requires a new check and preserves the supplied p
   }
 });
 
-test('Regional text spreadsheets keep their columns, original row numbers and Unicode labels', () => {
+test('Regional text spreadsheets keep their columns, original row numbers and Unicode labels', async () => {
   const header = 'POM Code;Point of Measure;M (cm);L (cm);Notes';
   const note = 'Mesurer à plat, sans tirer, avant repassage, à gauche, à droite, puis en haut.';
   const rows = Array.from({ length: 4 }, (_, index) => `000${index + 1};Épaule à épaule;42,25;44,75;"${note}"`);
   const original = [header, ...rows].join('\r\n');
-  const plain = parseCsvBuffer(Buffer.from(original)).sheets[0];
+  const plain = (await parseCsvForTest(Buffer.from(original))).sheets[0];
   assert.deepEqual(plain.headers, header.split(';'));
   assert.deepEqual(
     plain.rows[0].cells.map((cell) => cell.rawValue),
     ['0001', 'Épaule à épaule', '42,25', '44,75', note],
   );
 
-  const declared = parseCsvBuffer(Buffer.from(`\uFEFF"sep=;"\r\n${original}`, 'utf16le').swap16()).sheets[0];
+  const declared = (await parseCsvForTest(Buffer.from(`\uFEFF"sep=;"\r\n${original}`, 'utf16le').swap16())).sheets[0];
   assert.equal(declared.detectedHeaderRowIndex, 1);
   assert.equal(declared.rows[0].rowIndex, 2);
   assert.deepEqual(
@@ -358,19 +368,22 @@ test('Regional text spreadsheets keep their columns, original row numbers and Un
   });
   assert.equal(detected.detectedFormat, 'csv');
   assert.deepEqual(
-    parseCsvBuffer(tabs).sheets[0].rows[0].cells.map((cell) => cell.rawValue),
+    (await parseCsvForTest(tabs, 'supplier.txt')).sheets[0].rows[0].cells.map((cell) => cell.rawValue),
     ['0009', '가슴 너비', '45,25'],
   );
-  assert.throws(() => parseCsvBuffer(Buffer.from(original, 'latin1')), /save the original spreadsheet.*CSV UTF-8/i);
-  assert.throws(() => parseCsvBuffer(tabs.subarray(0, tabs.length - 1)), /could not read the text/i);
-  assert.throws(
-    () => parseCsvBuffer(Buffer.from('POM Code,Point of Measure\nA1,invalid\x00text')),
+  await assert.rejects(
+    () => parseCsvForTest(Buffer.from(original, 'latin1')),
+    /save the original spreadsheet.*CSV UTF-8/i,
+  );
+  await assert.rejects(() => parseCsvForTest(tabs.subarray(0, tabs.length - 1)), /could not read the text/i);
+  await assert.rejects(
+    () => parseCsvForTest(Buffer.from('POM Code,Point of Measure\nA1,invalid\x00text')),
     /could not read the text/i,
   );
-  assert.throws(() => parseCsvBuffer(Buffer.from('sep=|\r\nPOM|Name')), /separator the studio cannot read/i);
+  await assert.rejects(() => parseCsvForTest(Buffer.from('sep=|\r\nPOM|Name')), /separator the studio cannot read/i);
 });
 
-test('Milestone 7 §1: Format Capability Matrix & RFC 4180 CSV Parser (UTF-8 BOM, quoted multiline, leading zeros, formula injection)', () => {
+test('Milestone 7 §1: Format Capability Matrix & RFC 4180 CSV Parser (UTF-8 BOM, quoted multiline, leading zeros, formula injection)', async () => {
   // 1. Verify capability matrix completeness
   assert.ok(IMPORT_FORMAT_CAPABILITY_MATRIX.csv);
   assert.ok(IMPORT_FORMAT_CAPABILITY_MATRIX.xlsx);
@@ -389,7 +402,7 @@ test('Milestone 7 §1: Format Capability Matrix & RFC 4180 CSV Parser (UTF-8 BOM
   // Signed tolerances must NOT be false-positively flagged as formula injection
   assert.equal(hasSpreadsheetFormulaDangerPrefix('-0.8'), false);
   assert.equal(hasSpreadsheetFormulaDangerPrefix('+1.25'), false);
-  assert.equal(neutralizeFormulaInjectionForExport('=CMD|calc'), "'=CMD|calc");
+  assert.equal(escapeCsvFormulaCell('=CMD|calc'), "'=CMD|calc");
 
   // 3. RFC 4180 CSV with UTF-8 BOM, quoted commas/newlines, duplicate headers, and leading zeros
   const csvContent =
@@ -397,7 +410,7 @@ test('Milestone 7 §1: Format Capability Matrix & RFC 4180 CSV Parser (UTF-8 BOM
     '0012,"1/2 Chest Width, Armhole","Measure 2.5cm below armhole\nlaid flat on table",-0.8,+0.8,50.0,52.0,54.0,"=CMD|calc",Safe note\r\n' +
     '0045,Center Back Length,"From HPS ""collar seam"" to hem",1.0,1.0,68.5,70.5,72.5,Normal,Extra';
 
-  const parsed = parseCsvBuffer(Buffer.from(csvContent, 'utf8'));
+  const parsed = await parseCsvForTest(Buffer.from(csvContent, 'utf8'));
   assert.equal(parsed.sheets.length, 1);
   const sheet = parsed.sheets[0];
   assert.equal(sheet.candidateTableType, 'pom_wide_matrix');
@@ -419,22 +432,24 @@ test('Milestone 7 §1: Format Capability Matrix & RFC 4180 CSV Parser (UTF-8 BOM
   assert.ok(parsed.warnings.some((w) => w.includes('Duplicate column header')));
   assert.ok(parsed.warnings.some((w) => w.includes('Security alert')));
 
-  const preambleChart = parseCsvBuffer(
-    Buffer.from(
-      [
-        '"Supplier notes"',
-        '"Keep this note\r\n;semi;semi;semi;semi;semi;semi\r\nUse the final chart"',
-        'POM Code,Point of Measure,M',
-        '',
-        'POM-49,Épaule à épaule,45.25',
-      ].join('\r\n'),
-    ),
+  const preambleChart = (
+    await parseCsvForTest(
+      Buffer.from(
+        [
+          '"Supplier notes"',
+          '"Keep this note\r\n;semi;semi;semi;semi;semi;semi\r\nUse the final chart"',
+          'POM Code,Point of Measure,M',
+          '',
+          'POM-49,Épaule à épaule,45.25',
+        ].join('\r\n'),
+      ),
+    )
   ).sheets[0];
   assert.equal(preambleChart.detectedHeaderRowIndex, 2);
   assert.equal(preambleChart.rows[0].rowIndex, 4);
   assert.equal(preambleChart.rows[0].cells[1].rawValue, 'Épaule à épaule');
-  assert.throws(
-    () => parseCsvBuffer(Buffer.from('POM Code,Point of Measure,M\nPOM-49,"Unfinished note')),
+  await assert.rejects(
+    () => parseCsvForTest(Buffer.from('POM Code,Point of Measure,M\nPOM-49,"Unfinished note')),
     /quoted cell.*unfinished/,
   );
 });
@@ -659,7 +674,9 @@ test('a supplier size heading uses the exact pack code before display labels and
     }));
     const {
       sheets: [sheet],
-    } = parseCsvBuffer(Buffer.from('POM Code,Point of Measure,尺码Ｍ（厘米）,Shared cut (cm)\nCODE-01,Chest,50,56'));
+    } = await parseCsvForTest(
+      Buffer.from('POM Code,Point of Measure,尺码Ｍ（厘米）,Shared cut (cm)\nCODE-01,Chest,50,56'),
+    );
     const config = proposeColumnMappings({ sheet, targetDomain: 'measurements_pom', project });
     assert.equal(config.columnRules[2].targetSizeCode, 'M');
     assert.equal(config.columnRules[3].targetField, 'needs_review_hold');
@@ -1715,7 +1732,8 @@ test('Milestone 7 §7: RBAC, Cross-Tenant Isolation, Mapping Profile Persistence
   const alphaProject = alphaProjects[0];
 
   // 1. Save a mapping profile under Customer Alpha
-  const dummySheet = parseCsvBuffer(Buffer.from('POM Code,Point of Measure,M\nPOM-01,Chest,52', 'utf8')).sheets[0];
+  const dummySheet = (await parseCsvForTest(Buffer.from('POM Code,Point of Measure,M\nPOM-01,Chest,52', 'utf8')))
+    .sheets[0];
   const suggested = proposeColumnMappings({ sheet: dummySheet, project: alphaProject });
   const savedProfile = await store.saveMappingProfile(actorAlpha, {
     name: 'Atelier Nord Standard POM CSV',

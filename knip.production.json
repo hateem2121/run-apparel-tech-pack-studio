@@ -1,0 +1,10 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["server.ts!", "src/main.tsx!", "scripts/*.{mjs,mts}!"],
+  "project": ["server.ts!", "src/**/*.{ts,tsx,css}!", "!src/tests/**", "scripts/**/*.{mjs,mts}!"],
+  "ignore": ["src/ui/copy/readingLevel.ts"],
+  "ignoreDependencies": ["@tailwindcss/vite", "@vitejs/plugin-react"],
+  "ignoreExportsUsedInFile": true,
+  "ignoreBinaries": ["pdftoppm"],
+  "tags": ["-testonly"]
+}

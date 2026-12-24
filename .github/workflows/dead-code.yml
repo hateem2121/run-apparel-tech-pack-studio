@@ -34,3 +34,6 @@ jobs:
 
       - name: Run Knip dead-code check
         run: bun run check:unused
+
+      - name: Run Knip production dead-code check
+        run: bun run check:unused:prod

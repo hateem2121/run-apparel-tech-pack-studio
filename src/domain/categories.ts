@@ -677,6 +677,7 @@ function adaptMetricLandmarkCopy(text: string, unit: MeasurementUnit): string {
   return text.replace(/\b2\.5cm\b/gi, '2.5 cm');
 }
 
+/** @testonly */
 export { hasMixedPomUnits } from './projectHelpers';
 
 export function buildInitialCategoryStructures(

@@ -15,6 +15,6 @@
    - Rejects `.xlsx` archives with `> 250` internal ZIP entries, `> 15 MB` total uncompressed size, or `> 120:1` compression ratio.
    - Scans both local ZIP headers and central directory for `vbaProject.bin` or `.bin` macro streams and rejects workbooks with embedded macros even if renamed to `.xlsx`.
 4. **Spreadsheet Formula Injection Neutralization**:
-   - Cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` (excluding valid signed numbers such as `-0.8` or `+1.25`) are flagged with `hasFormulaDangerPrefix: true` and a security warning, never evaluated as formulas, and prefixed with `'` on CSV export (`neutralizeFormulaInjectionForExport`).
+   - Cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` (excluding valid signed numbers such as `-0.8` or `+1.25`) are flagged with `hasFormulaDangerPrefix: true` and a security warning, never evaluated as formulas, and prefixed with `'` on CSV export (`escapeCsvFormulaCell` in `src/domain/excelExportEngine.ts`).
 5. **SVG Sanitization (`sanitizeSvgContent`)**:
    - Blocks `<!DOCTYPE` / `<!ENTITY` XXE payloads and strips `<script>`, `<foreignObject>`, inline `on*` handlers, and `javascript:` URIs.

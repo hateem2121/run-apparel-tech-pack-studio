@@ -7,11 +7,7 @@ import {
   FIBER_COMPOSITION_ROUNDING_TOLERANCE_PCT,
   validateMaterialFiberComposition,
 } from '../domain/manufacturingEngine';
-import {
-  BUILTIN_PRODUCT_TEMPLATE_CATALOG,
-  getBuiltinTemplateById,
-  getTemplateCatalogCoverageSummary,
-} from '../domain/templateCatalog';
+import { BUILTIN_PRODUCT_TEMPLATE_CATALOG } from '../domain/templateCatalog';
 import { POM_TEMPLATE_LIBRARY, REUSABLE_COMPONENT_BLOCK_LIBRARY } from '../domain/templateComponentsAndPoms';
 import {
   composeTemplateBlueprint,
@@ -35,8 +31,27 @@ import { backupRestoreService } from '../services/backupService';
 import type { TemplateListFilter } from '../services/contracts';
 import { must } from './testHelpers.ts';
 
+function findBuiltinTemplate(templateId: string) {
+  return BUILTIN_PRODUCT_TEMPLATE_CATALOG.find((tpl) => tpl.id === templateId);
+}
+
+function summarizeBuiltinCatalog() {
+  const byFamily = {} as Record<TemplateProductFamilyId, number>;
+  for (const famId of Object.keys(TEMPLATE_PRODUCT_FAMILY_METADATA) as TemplateProductFamilyId[]) {
+    byFamily[famId] = 0;
+  }
+  for (const tpl of BUILTIN_PRODUCT_TEMPLATE_CATALOG) {
+    byFamily[tpl.productFamily] = (byFamily[tpl.productFamily] ?? 0) + 1;
+  }
+  return {
+    totalTemplates: BUILTIN_PRODUCT_TEMPLATE_CATALOG.length,
+    publishedTemplates: BUILTIN_PRODUCT_TEMPLATE_CATALOG.filter((t) => t.publicationStatus === 'published').length,
+    byFamily,
+  };
+}
+
 test('Milestone 6 §3 & §23.1: All 79 built-in templates across 10 product families pass 18-point schema, provenance, and zero-invented-data validation', () => {
-  const summary = getTemplateCatalogCoverageSummary();
+  const summary = summarizeBuiltinCatalog();
   assert.ok(
     BUILTIN_PRODUCT_TEMPLATE_CATALOG.length >= 75,
     `Expected at least 75 built-in templates, found ${BUILTIN_PRODUCT_TEMPLATE_CATALOG.length}`,
@@ -167,7 +182,7 @@ test('Milestone 6 §§5–6 & §23.2: Reusable Component Block Library & Determi
   const pomTemplates = Object.values(POM_TEMPLATE_LIBRARY);
   assert.ok(pomTemplates.length >= 45, `Expected at least 45 POM templates, found ${pomTemplates.length}`);
 
-  const teeTpl = must(getBuiltinTemplateById('tpl_a01_crewneck_tshirt'));
+  const teeTpl = must(findBuiltinTemplate('tpl_a01_crewneck_tshirt'));
 
   // Mutual exclusion conflict: Crewneck + V-neck
   const neckConflicts = detectComponentCompositionConflicts(teeTpl, ['cmp_neck_crew_rib', 'cmp_neck_v_rib']);
@@ -186,7 +201,7 @@ test('Milestone 6 §§5–6 & §23.2: Reusable Component Block Library & Determi
   );
 
   // Dependency conflict: Storm flap without center-front full zipper
-  const shellTpl = must(getBuiltinTemplateById('tpl_f02_3layer_waterproof_storm_shell'));
+  const shellTpl = must(findBuiltinTemplate('tpl_f02_3layer_waterproof_storm_shell'));
   const depConflicts = detectComponentCompositionConflicts(shellTpl, ['cmp_cls_storm_flap_velcro']);
   assert.equal(depConflicts.isValid, false);
   assert.ok(
@@ -211,7 +226,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   const actor = DEV_FIXTURE_IDENTITIES.customer_alpha;
 
   // 1. Crewneck T-Shirt (Guided Mode + V-Neck Swap + Conflict Check + User Values + Portable Archive)
-  const teeTpl = getBuiltinTemplateById('tpl_a01_crewneck_tshirt');
+  const teeTpl = findBuiltinTemplate('tpl_a01_crewneck_tshirt');
   assert.ok(teeTpl, 'Expected tpl_a01_crewneck_tshirt');
   const vNeckComposition = composeTemplateBlueprint(teeTpl, [
     'cmp_neck_v_rib',
@@ -247,7 +262,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   assert.equal(verifiedArchive.project.style.styleCode, 'RUN-ACC-01');
 
   // 2. Sublimated Soccer Jersey (Teamwear + Sublimation Decoration + Polo Collar Placket Swap)
-  const soccerTpl = getBuiltinTemplateById('tpl_b01_soccer_match_jersey');
+  const soccerTpl = findBuiltinTemplate('tpl_b01_soccer_match_jersey');
   assert.ok(soccerTpl, 'Expected tpl_b01_soccer_match_jersey');
   assert.equal(soccerTpl.sectionApplicability.artwork, 'required');
   const soccerSwap = composeTemplateBlueprint(soccerTpl, [
@@ -263,7 +278,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   );
 
   // 3. Performance Compression Leggings (Activewear + Flatlock Construction + Material Fiber Composition)
-  const leggingsTpl = getBuiltinTemplateById('tpl_c04_full_length_compression_tights');
+  const leggingsTpl = findBuiltinTemplate('tpl_c04_full_length_compression_tights');
   assert.ok(leggingsTpl, 'Expected tpl_c04_full_length_compression_tights');
   const leggingsProject = instantiateProjectFromTemplate({
     template: leggingsTpl,
@@ -278,8 +293,8 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   );
 
   // 4. Pullover Hoodie vs Full-Zip Hoodie (Fleece + Hood/Pocket/Zipper Rules)
-  const pulloverHoodie = getBuiltinTemplateById('tpl_e01_pullover_fleece_hoodie');
-  const fullZipHoodie = getBuiltinTemplateById('tpl_e02_full_zip_fleece_hoodie');
+  const pulloverHoodie = findBuiltinTemplate('tpl_e01_pullover_fleece_hoodie');
+  const fullZipHoodie = findBuiltinTemplate('tpl_e02_full_zip_fleece_hoodie');
   assert.ok(pulloverHoodie && fullZipHoodie);
   assert.ok(pulloverHoodie.defaultComponentBlockIds.includes('cmp_pck_kangaroo'));
   assert.ok(fullZipHoodie.defaultComponentBlockIds.includes('cmp_cls_cf_full_zip'));
@@ -289,7 +304,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   );
 
   // 5. Waterproof Hooded Shell Jacket (Outerwear + Storm Flap + Seam Strength ISO 13935-2:2026)
-  const shellJacket = getBuiltinTemplateById('tpl_f02_3layer_waterproof_storm_shell');
+  const shellJacket = findBuiltinTemplate('tpl_f02_3layer_waterproof_storm_shell');
   assert.ok(shellJacket, 'Expected tpl_f02_3layer_waterproof_storm_shell');
   assert.ok(shellJacket.defaultComponentBlockIds.includes('cmp_cls_storm_flap_velcro'));
   assert.ok(shellJacket.defaultComponentBlockIds.includes('cmp_slv_velcro_storm_tab'));
@@ -299,7 +314,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   );
 
   // 6. Structured 6-Panel Baseball Cap (Headwear + Crown/Visor/Sweatband POMs + Non-Applicable Garment POMs Excluded)
-  const capTpl = getBuiltinTemplateById('tpl_h01_structured_6panel_cap');
+  const capTpl = findBuiltinTemplate('tpl_h01_structured_6panel_cap');
   assert.ok(capTpl, 'Expected tpl_h01_structured_6panel_cap');
   assert.equal(capTpl.productFamily, 'headwear');
   assert.ok(
@@ -311,7 +326,7 @@ test('Milestone 6 §24: 7 Representative End-to-End Product Acceptance Workflows
   assert.ok(!capTpl.pomDefinitionIds.some((p) => p.startsWith('pom_top_') || p.startsWith('pom_btm_')));
 
   // 7. Everyday Commuter Backpack (Bags & Packs + Height/Width/Depth/Strap POMs + Load-Bearing Hardware + Non-Applicable Garment Grading)
-  const backpackTpl = getBuiltinTemplateById('tpl_i01_commuter_tech_backpack');
+  const backpackTpl = findBuiltinTemplate('tpl_i01_commuter_tech_backpack');
   assert.ok(backpackTpl, 'Expected tpl_i01_commuter_tech_backpack');
   assert.equal(backpackTpl.productFamily, 'bags_carrying_accessories');
   const backpackProject = instantiateProjectFromTemplate({
@@ -592,7 +607,7 @@ test('Milestone 6 §§13–15, 22 & 23.4: Template Governance, Server-Side RBAC,
 
 test('Milestone 6 §21: Performance & Scalability Benchmarks across 79 Templates', () => {
   const startCatalogMs = performance.now();
-  const summary = getTemplateCatalogCoverageSummary();
+  const summary = summarizeBuiltinCatalog();
   const activewearTemplates = BUILTIN_PRODUCT_TEMPLATE_CATALOG.filter(
     (t) => t.productFamily === 'activewear_compression',
   );
@@ -604,7 +619,7 @@ test('Milestone 6 §21: Performance & Scalability Benchmarks across 79 Templates
     `Expected catalog filter < 50ms, took ${catalogFilterDurationMs.toFixed(2)}ms`,
   );
 
-  const tpl = must(getBuiltinTemplateById('tpl_f02_3layer_waterproof_storm_shell'));
+  const tpl = must(findBuiltinTemplate('tpl_f02_3layer_waterproof_storm_shell'));
   const startComposeMs = performance.now();
   const composed = composeTemplateBlueprint(tpl, tpl.defaultComponentBlockIds);
   const frontSvg = generateTemplateDrawingSvg(composed.composedTemplate, 'front');

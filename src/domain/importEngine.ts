@@ -161,16 +161,6 @@ export function hasSpreadsheetFormulaDangerPrefix(raw: string): boolean {
   return false;
 }
 
-/**
- * Neutralizes spreadsheet formula injection prefixes when exporting untrusted string values to CSV.
- */
-export function neutralizeFormulaInjectionForExport(raw: string): string {
-  if (hasSpreadsheetFormulaDangerPrefix(raw)) {
-    return `'${raw}`;
-  }
-  return raw;
-}
-
 const ZIP_LOCAL_HEADER_SIG = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
 const VBA_PROJECT_BYTES = new TextEncoder().encode('vbaProject.bin');
 
@@ -1135,13 +1125,6 @@ function buildExtractedSheetFromGrid(params: {
     },
     warnings,
   };
-}
-
-export function parseCsvBuffer(
-  buffer: Buffer,
-  options: { headerRowIndex?: number; delimiter?: CsvDelimiter } = {},
-): { sheets: ExtractedTableSheet[]; warnings: string[] } {
-  return parseSpreadsheetText(decodeSpreadsheetText(buffer), options);
 }
 
 function parseSpreadsheetText(text: string, options: { headerRowIndex?: number; delimiter?: CsvDelimiter }) {

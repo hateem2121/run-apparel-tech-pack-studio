@@ -10,7 +10,6 @@ import {
   ProductTemplateBlueprintSchema,
   type QualitySlotTemplate,
   type SpecificationSectionKey,
-  TEMPLATE_PRODUCT_FAMILY_METADATA,
   type TemplateProductFamilyId,
 } from './templateSchemas';
 
@@ -5757,30 +5756,3 @@ const BUILTIN_TEMPLATE_SEEDS: CompactTemplateSeed[] = [
 export const BUILTIN_PRODUCT_TEMPLATE_CATALOG: ProductTemplateBlueprint[] = BUILTIN_TEMPLATE_SEEDS.map((seed) =>
   ProductTemplateBlueprintSchema.parse(expandSeedToBlueprint(seed)),
 );
-
-const BUILTIN_TEMPLATES_BY_ID: Record<string, ProductTemplateBlueprint> = Object.fromEntries(
-  BUILTIN_PRODUCT_TEMPLATE_CATALOG.map((tpl) => [tpl.id, tpl]),
-);
-
-export function getBuiltinTemplateById(templateId: string): ProductTemplateBlueprint | undefined {
-  return BUILTIN_TEMPLATES_BY_ID[templateId];
-}
-
-export function getTemplateCatalogCoverageSummary(): {
-  totalTemplates: number;
-  publishedTemplates: number;
-  byFamily: Record<TemplateProductFamilyId, number>;
-} {
-  const byFamily = {} as Record<TemplateProductFamilyId, number>;
-  for (const famId of Object.keys(TEMPLATE_PRODUCT_FAMILY_METADATA) as TemplateProductFamilyId[]) {
-    byFamily[famId] = 0;
-  }
-  for (const tpl of BUILTIN_PRODUCT_TEMPLATE_CATALOG) {
-    byFamily[tpl.productFamily] = (byFamily[tpl.productFamily] ?? 0) + 1;
-  }
-  return {
-    totalTemplates: BUILTIN_PRODUCT_TEMPLATE_CATALOG.length,
-    publishedTemplates: BUILTIN_PRODUCT_TEMPLATE_CATALOG.filter((t) => t.publicationStatus === 'published').length,
-    byFamily,
-  };
-}

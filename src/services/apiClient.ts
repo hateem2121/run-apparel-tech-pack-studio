@@ -146,6 +146,7 @@ export function registerUnauthorizedHandler(listener: () => void): () => void {
   };
 }
 
+/** @testonly */
 export function notifyUnauthorizedForTest(path: string): void {
   if (!shouldNotifyUnauthorized(path)) return;
   for (const listener of unauthorizedListeners) listener();
