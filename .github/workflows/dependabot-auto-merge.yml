@@ -1,45 +1,231 @@
 name: Dependabot Auto-Merge
 
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] official Dependabot auto-merge pattern; never checks out PR code
+  workflow_run: # zizmor: ignore[dangerous-triggers] merges Dependabot PRs after CI Gate passes; never checks out PR code
+    workflows:
+      - CI Gate
     types:
-      - opened
-      - synchronize
-      - reopened
-      - ready_for_review
+      - completed
 
 permissions: {}
 
 concurrency:
-  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: dependabot-auto-merge-${{ github.event.workflow_run.head_branch || github.event.workflow_run.id }}
+  cancel-in-progress: false
 
 jobs:
   auto-merge:
-    name: Enable auto-merge for minor/patch Dependabot PRs
+    name: Merge minor/patch Dependabot PRs after CI Gate
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.fork == false
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]'
     permissions:
-      contents: write # Enable repository auto-merge to push squash merge commit once CI Gate passes
-      pull-requests: write # Allow gh pr merge --auto on the Dependabot pull request
+      contents: write # Allow squash merge commit on verified minor/patch Dependabot PRs
+      pull-requests: write # Allow reading PR metadata and merging verified Dependabot PRs
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
 
-      - name: Fetch Dependabot metadata
-        id: metadata
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Enable auto-merge for minor and patch updates
-        if: >-
-          steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-patch'
+      - name: Verify Dependabot metadata and merge PR
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --squash "$PR_URL"
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'EOF'
+          import { execFileSync } from 'node:child_process';
+
+          const repo = process.env.GITHUB_REPOSITORY ?? '';
+          const [owner] = repo.split('/');
+          const headBranch = process.env.HEAD_BRANCH ?? '';
+          const headSha = process.env.HEAD_SHA ?? '';
+          const allowedUpdateTypes = new Set([
+            'version-update:semver-minor',
+            'version-update:semver-patch',
+          ]);
+
+          function ghApi(endpoint) {
+            const output = execFileSync('gh', ['api', endpoint], {
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'pipe'],
+            });
+            return JSON.parse(output);
+          }
+
+          function parseUpdatedDependencies(message) {
+            const lines = String(message ?? '').replace(/\r\n/g, '\n').split('\n');
+            const updateTypes = [];
+            let inBlock = false;
+            let currentItemHasType = true;
+
+            for (const line of lines) {
+              if (!inBlock) {
+                if (/^updated-dependencies:\s*$/.test(line)) {
+                  inBlock = true;
+                  currentItemHasType = true;
+                }
+                continue;
+              }
+
+              if (/^\.\.\.\s*$/.test(line) || /^---\s*$/.test(line) || /^\s*$/.test(line) || /^[^\s-]/.test(line)) {
+                if (!currentItemHasType) {
+                  updateTypes.push(null);
+                }
+                inBlock = false;
+                currentItemHasType = true;
+                continue;
+              }
+
+              if (/^\s*-\s+/.test(line)) {
+                if (!currentItemHasType) {
+                  updateTypes.push(null);
+                }
+                currentItemHasType = false;
+                const inlineMatch = line.match(/^\s*-\s+update-type:\s*["']?([^"'\s]+)["']?\s*$/);
+                if (inlineMatch) {
+                  updateTypes.push(inlineMatch[1]);
+                  currentItemHasType = true;
+                }
+                continue;
+              }
+
+              const typeMatch = line.match(/^\s+update-type:\s*["']?([^"'\s]+)["']?\s*$/);
+              if (typeMatch) {
+                updateTypes.push(typeMatch[1]);
+                currentItemHasType = true;
+              }
+            }
+
+            if (inBlock && !currentItemHasType) {
+              updateTypes.push(null);
+            }
+
+            return updateTypes;
+          }
+
+          if (!repo || !owner || !headBranch || !/^[0-9a-f]{40}$/i.test(headSha)) {
+            console.log('Skipping merge: missing or invalid repository, head branch, or head SHA.');
+            process.exit(0);
+          }
+
+          let prNumber = null;
+          const workflowRunPrs = JSON.parse(process.env.WORKFLOW_RUN_PRS || '[]');
+          if (Array.isArray(workflowRunPrs)) {
+            const matched = workflowRunPrs.find(
+              (pr) => pr && Number.isInteger(pr.number) && pr.head?.sha === headSha,
+            );
+            if (matched) {
+              prNumber = matched.number;
+            }
+          }
+
+          if (prNumber === null) {
+            const headFilter = encodeURIComponent(`${owner}:${headBranch}`);
+            const openPrs = ghApi(`repos/${repo}/pulls?state=open&head=${headFilter}&per_page=100`);
+            const matched = Array.isArray(openPrs)
+              ? openPrs.find((pr) => pr && Number.isInteger(pr.number) && pr.head?.sha === headSha)
+              : null;
+            if (matched) {
+              prNumber = matched.number;
+            }
+          }
+
+          if (prNumber === null) {
+            console.log(`Skipping merge: no open pull request found for ${headBranch} at ${headSha}.`);
+            process.exit(0);
+          }
+
+          const pr = ghApi(`repos/${repo}/pulls/${prNumber}`);
+          if (
+            pr.state !== 'open' ||
+            pr.draft === true ||
+            pr.user?.login !== 'dependabot[bot]' ||
+            pr.head?.repo?.full_name !== repo ||
+            pr.head?.repo?.fork !== false ||
+            pr.head?.sha !== headSha
+          ) {
+            console.log(`Skipping merge for PR #${prNumber}: PR metadata did not match verified Dependabot requirements.`);
+            process.exit(0);
+          }
+
+          const commits = [];
+          for (let page = 1; ; page += 1) {
+            const batch = ghApi(`repos/${repo}/pulls/${prNumber}/commits?per_page=100&page=${page}`);
+            if (!Array.isArray(batch) || batch.length === 0) {
+              break;
+            }
+            commits.push(...batch);
+            if (batch.length < 100) {
+              break;
+            }
+          }
+
+          if (commits.length === 0) {
+            console.log(`Skipping merge for PR #${prNumber}: pull request has no commits.`);
+            process.exit(0);
+          }
+
+          const updateTypes = [];
+          for (const commit of commits) {
+            if (commit.author?.login !== 'dependabot[bot]') {
+              console.log(
+                `Skipping merge for PR #${prNumber}: commit ${commit.sha} is authored by ${commit.author?.login ?? 'unknown'}, not dependabot[bot].`,
+              );
+              process.exit(0);
+            }
+            updateTypes.push(...parseUpdatedDependencies(commit.commit?.message));
+          }
+
+          if (updateTypes.length === 0) {
+            console.log(`Skipping merge for PR #${prNumber}: no updated-dependencies metadata found in commit messages.`);
+            process.exit(0);
+          }
+
+          const disallowed = updateTypes.filter((type) => !type || !allowedUpdateTypes.has(type));
+          if (disallowed.length > 0) {
+            console.log(
+              `Skipping merge for PR #${prNumber}: found non-minor/patch update-type (${disallowed.map((t) => t ?? 'missing').join(', ')}).`,
+            );
+            process.exit(0);
+          }
+
+          const mergeArgs = [
+            'pr',
+            'merge',
+            '--repo',
+            repo,
+            '--squash',
+            '--match-head-commit',
+            headSha,
+            String(prNumber),
+          ];
+
+          try {
+            execFileSync('gh', mergeArgs, { stdio: 'inherit' });
+            console.log(`Merged Dependabot PR #${prNumber} at ${headSha}.`);
+          } catch {
+            console.log(`Direct squash merge for PR #${prNumber} did not complete; falling back to auto-merge.`);
+            const autoMergeArgs = [
+              'pr',
+              'merge',
+              '--repo',
+              repo,
+              '--auto',
+              '--squash',
+              '--match-head-commit',
+              headSha,
+              String(prNumber),
+            ];
+            execFileSync('gh', autoMergeArgs, { stdio: 'inherit' });
+            console.log(`Enabled auto-merge for Dependabot PR #${prNumber} at ${headSha}.`);
+          }
+          EOF
