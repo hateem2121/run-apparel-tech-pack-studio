@@ -43,12 +43,77 @@ export const DEFAULT_INVITATION_TTL_HOURS = Math.max(
 const DEFAULT_RECOVERY_TTL_MINUTES = 30;
 const DEFAULT_INVITE_BASE_URL = 'http://127.0.0.1:3100';
 
+export class InviteBaseUrlConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InviteBaseUrlConfigError';
+  }
+}
+
 /**
- * Builds a full magic invite URL containing `?invite={rawToken}`.
+ * Resolves and validates the canonical origin used for invitation links.
+ * Never trusts HTTP request headers: only accepts a server-configured origin
+ * (`PUBLIC_APP_URL` or `APP_BASE_URL`), failing closed in production when
+ * neither is configured as a valid `https://` origin.
  */
-function buildInviteUrl(rawToken: string, baseUrl?: string | null): string {
-  const candidate = (baseUrl || '').trim() || DEFAULT_INVITE_BASE_URL;
-  const normalizedBase = candidate.replace(/\/+$/, '');
+export function resolveCanonicalInviteBaseUrl(baseUrl?: string | null, env: NodeJS.ProcessEnv = process.env): string {
+  const isProduction = env.NODE_ENV === 'production';
+  const configured = (baseUrl ?? '').trim() || (env.PUBLIC_APP_URL ?? '').trim() || (env.APP_BASE_URL ?? '').trim();
+
+  if (!configured) {
+    if (isProduction) {
+      throw new InviteBaseUrlConfigError(
+        'Invitation links require PUBLIC_APP_URL or APP_BASE_URL to be configured with a valid https:// origin in production.',
+      );
+    }
+    return DEFAULT_INVITE_BASE_URL;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(configured);
+  } catch {
+    throw new InviteBaseUrlConfigError(
+      'Configured invitation base URL (PUBLIC_APP_URL or APP_BASE_URL) must be a valid URL.',
+    );
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new InviteBaseUrlConfigError(
+      'Configured invitation base URL (PUBLIC_APP_URL or APP_BASE_URL) must not contain embedded credentials.',
+    );
+  }
+
+  if (isProduction) {
+    if (parsed.protocol !== 'https:') {
+      throw new InviteBaseUrlConfigError(
+        'Configured invitation base URL (PUBLIC_APP_URL or APP_BASE_URL) must use the https:// protocol in production.',
+      );
+    }
+  } else if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new InviteBaseUrlConfigError(
+      'Configured invitation base URL (PUBLIC_APP_URL or APP_BASE_URL) must use http:// or https://.',
+    );
+  }
+
+  if (!parsed.origin || parsed.origin === 'null') {
+    throw new InviteBaseUrlConfigError(
+      'Configured invitation base URL (PUBLIC_APP_URL or APP_BASE_URL) must have a valid origin.',
+    );
+  }
+
+  return parsed.origin;
+}
+
+/**
+ * Builds a full magic invite URL containing `?invite={rawToken}` from a validated canonical origin.
+ */
+export function buildInviteUrl(
+  rawToken: string,
+  baseUrl?: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const normalizedBase = resolveCanonicalInviteBaseUrl(baseUrl, env);
   return `${normalizedBase}/?invite=${encodeURIComponent(rawToken)}`;
 }
 
@@ -439,7 +504,7 @@ class SqliteDevEmailCaptureAdapter implements IEmailDeliveryAdapter {
     const roleLabel =
       params.role === 'customer' && params.brandRole ? `${params.role} (${params.brandRole})` : params.role;
     const inviteUrl =
-      params.inviteUrl || buildInviteUrl(params.rawToken, this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
+      params.inviteUrl || buildInviteUrl(params.rawToken, this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL, this.env);
     const body = `You have been invited to join ${params.organizationName} as "${roleLabel}". Open your invite link to join: ${inviteUrl} (expires at ${params.expiresAt}).`;
     await this.driver
       .prepare(
@@ -845,7 +910,11 @@ export class AccountSessionService {
     const slug = targetOrgId.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
     const resolvedBrandRole: BrandRole | undefined =
       parsedRole === 'customer' ? (input.brandRole ? BrandRoleSchema.parse(input.brandRole) : 'editor') : undefined;
-    const inviteUrl = buildInviteUrl(rawToken, input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
+    const inviteUrl = buildInviteUrl(
+      rawToken,
+      input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL,
+      this.env,
+    );
 
     await this.driver.batch([
       this.driver
@@ -2274,7 +2343,11 @@ export class AccountSessionService {
     const rawToken = `inv_${generateSecureOpaqueToken(32)}`;
     const tokenHash = hashOpaqueToken(rawToken);
     const invitationId = `invrec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const inviteUrl = buildInviteUrl(rawToken, input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL);
+    const inviteUrl = buildInviteUrl(
+      rawToken,
+      input.inviteBaseUrl || this.env.PUBLIC_APP_URL || this.env.APP_BASE_URL,
+      this.env,
+    );
 
     await this.driver
       .prepare(

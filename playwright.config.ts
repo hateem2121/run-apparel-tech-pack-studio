@@ -40,6 +40,7 @@ const PORT = 3996;
 /** The studio with sample accounts off (e2e/account.spec.ts). */
 const AUTH_PORT = 3997;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
+const AUTH_BASE_URL = `http://127.0.0.1:${AUTH_PORT}`;
 
 const isCI = !!process.env.CI;
 const parsedWorkers = Number.parseInt(process.env.STUDIO_E2E_WORKERS ?? '', 10);
@@ -96,6 +97,7 @@ export default defineConfig({
       env: {
         NODE_ENV: 'development',
         PORT: String(PORT),
+        PUBLIC_APP_URL: BASE_URL,
         ALLOW_DEV_AUTH_FIXTURES: 'true',
         TECHPACK_DATA_DIR: process.env.STUDIO_E2E_DATA_DIR,
         TECHPACK_DISABLE_HMR: '1',
@@ -107,13 +109,14 @@ export default defineConfig({
     // the server turns invitations and reset codes off there (server.ts).
     {
       command: 'node --import tsx server.ts',
-      url: `http://127.0.0.1:${AUTH_PORT}/`,
+      url: `${AUTH_BASE_URL}/`,
       reuseExistingServer: false,
       timeout: 120_000,
       gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
       env: {
         NODE_ENV: 'development',
         PORT: String(AUTH_PORT),
+        PUBLIC_APP_URL: AUTH_BASE_URL,
         ALLOW_DEV_AUTH_FIXTURES: 'false',
         ADMIN_BOOTSTRAP_TOKEN: 'e2e-one-time-setup-code-2026',
         TECHPACK_DATA_DIR: process.env.STUDIO_E2E_AUTH_DATA_DIR,

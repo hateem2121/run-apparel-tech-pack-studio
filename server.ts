@@ -55,7 +55,9 @@ import {
   AccountSessionService,
   DEFAULT_INVITATION_TTL_HOURS,
   DEFAULT_SESSION_TTL_HOURS,
+  InviteBaseUrlConfigError,
   parseCookiesHeader,
+  resolveCanonicalInviteBaseUrl,
   SESSION_COOKIE_NAME,
   serializeClearSessionCookie,
   serializeSessionCookie,
@@ -284,6 +286,10 @@ export function handleApiError(res: Response, err: unknown): void {
       activeMembers: err.activeMembers,
       pendingInvitations: err.pendingInvitations,
     });
+    return;
+  }
+  if (err instanceof InviteBaseUrlConfigError) {
+    res.status(503).json({ error: err.message, code: 'INVITE_BASE_URL_UNCONFIGURED' });
     return;
   }
   if (isUnexpectedInternalError(err)) {
@@ -803,9 +809,7 @@ export function createTechPackExpressApp(options?: {
       }
       const { email, role, brandRole, organizationId, organizationName, expiresInHours } = req.body ?? {};
       const requestBaseUrl =
-        env.PUBLIC_APP_URL ||
-        env.APP_BASE_URL ||
-        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
+        actor.role === 'admin' ? resolveCanonicalInviteBaseUrl(env.PUBLIC_APP_URL || env.APP_BASE_URL, env) : undefined;
       const result = await activeAccountSvc.createInvitation(actor, {
         email: String(email ?? ''),
         role,
@@ -926,10 +930,7 @@ export function createTechPackExpressApp(options?: {
         return;
       }
       const { email, role, brandRole, organizationId, expiresInHours } = req.body ?? {};
-      const requestBaseUrl =
-        env.PUBLIC_APP_URL ||
-        env.APP_BASE_URL ||
-        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
+      const requestBaseUrl = resolveCanonicalInviteBaseUrl(env.PUBLIC_APP_URL || env.APP_BASE_URL, env);
       const result = await activeAccountSvc.createBrandTeamInvitation(actor, {
         email: String(email ?? ''),
         role: role !== undefined ? String(role) : undefined,

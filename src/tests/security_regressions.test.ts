@@ -9,7 +9,13 @@ import { createDefaultPdfConfigurationForPreset } from '../domain/pdfPublishingS
 import { getAllowedTriggersForActor, validateSubmissionStateTransition } from '../domain/submissionStateMachine';
 import { ProjectAssetStorageService } from '../server/assetStorageService';
 import { EphemeralFilesystemR2Driver } from '../server/cloudStorageAbstraction';
-import { AccountSessionService } from '../server/securityService';
+import {
+  AccountSessionService,
+  buildInviteUrl,
+  type IEmailDeliveryAdapter,
+  InviteBaseUrlConfigError,
+  resolveCanonicalInviteBaseUrl,
+} from '../server/securityService';
 import { NotFoundError, OptimisticConcurrencyError, SqliteTechPackStore } from '../server/sqliteRepository';
 import { SubmissionWorkflowService } from '../server/submissionWorkflowService';
 import { AuthorizationError, DEV_FIXTURE_IDENTITIES } from '../services/authService';
@@ -1100,5 +1106,343 @@ test('POST /api/v1/projects/:id/imports/:sessionId/ocr rejects read-only brand v
     await new Promise<void>((resolve) => server.close(() => resolve()));
     store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+function rawJsonRequest(
+  port: number,
+  method: string,
+  urlPath: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Record<string, unknown> }> {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        method,
+        path: urlPath,
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+          connection: 'close',
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: text ? (JSON.parse(text) as Record<string, unknown>) : {},
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.write(payload);
+    req.end();
+  });
+}
+
+function extractSessionCookie(headers: http.IncomingHttpHeaders): string {
+  const setCookie = headers['set-cookie'];
+  const list = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
+  const raw = list.find((item) => item.startsWith('run_tp_session='));
+  assert.ok(raw, 'Expected run_tp_session Set-Cookie header');
+  return raw.split(';')[0];
+}
+
+test('resolveCanonicalInviteBaseUrl and buildInviteUrl enforce canonical origins and fail closed in production', () => {
+  assert.equal(
+    buildInviteUrl('inv_token_1', 'https://studio.runapparel.example/nested/path/?foo=bar#frag', {
+      NODE_ENV: 'production',
+    }),
+    'https://studio.runapparel.example/?invite=inv_token_1',
+  );
+
+  assert.equal(
+    resolveCanonicalInviteBaseUrl(undefined, {
+      NODE_ENV: 'production',
+      PUBLIC_APP_URL: '   ',
+      APP_BASE_URL: 'https://backup.runapparel.example/',
+    }),
+    'https://backup.runapparel.example',
+  );
+
+  assert.equal(
+    buildInviteUrl('inv_local_1', undefined, { NODE_ENV: 'development' }),
+    'http://127.0.0.1:3100/?invite=inv_local_1',
+  );
+
+  assert.throws(
+    () => buildInviteUrl('inv_prod_missing', undefined, { NODE_ENV: 'production' }),
+    InviteBaseUrlConfigError,
+  );
+  assert.throws(
+    () => buildInviteUrl('inv_prod_http', 'http://studio.runapparel.example', { NODE_ENV: 'production' }),
+    InviteBaseUrlConfigError,
+  );
+  assert.throws(
+    () => buildInviteUrl('inv_prod_creds', 'https://user:pass@studio.runapparel.example', { NODE_ENV: 'production' }),
+    InviteBaseUrlConfigError,
+  );
+  assert.throws(
+    () => buildInviteUrl('inv_bad_scheme', 'javascript:alert(1)', { NODE_ENV: 'development' }),
+    InviteBaseUrlConfigError,
+  );
+  assert.throws(
+    () => buildInviteUrl('inv_malformed', 'not-a-valid-url', { NODE_ENV: 'production' }),
+    InviteBaseUrlConfigError,
+  );
+});
+
+async function startInvitationTestServer(extraEnv: NodeJS.ProcessEnv) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-invite-host-injection-'));
+  const store = new SqliteTechPackStore(path.join(tmpDir, 'studio.sqlite'));
+  const sentInvitationEmails: Array<{ recipientEmail: string; inviteUrl?: string; rawToken: string }> = [];
+  const emailAdapter: IEmailDeliveryAdapter = {
+    adapterName: 'TestVerifiedEmailAdapter',
+    isProductionProviderVerified: true,
+    async sendInvitationEmail(params) {
+      sentInvitationEmails.push({
+        recipientEmail: params.recipientEmail,
+        inviteUrl: params.inviteUrl,
+        rawToken: params.rawToken,
+      });
+    },
+    async sendPasswordRecoveryEmail() {},
+    async sendWorkflowNotificationEmail() {},
+  };
+  const env: NodeJS.ProcessEnv = {
+    ALLOW_DEV_AUTH_FIXTURES: 'false',
+    ADMIN_BOOTSTRAP_TOKEN: BOOTSTRAP_SECRET,
+    ...extraEnv,
+  };
+  const accountService = new AccountSessionService(store.driver, { emailAdapter, env });
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver: new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2')),
+    accountService,
+    env,
+  });
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as { port: number }).port;
+
+  // Bootstrap admin and create a brand owner account directly so both endpoints can be tested
+  const bootstrapRes = await rawJsonRequest(port, 'POST', '/api/v1/auth/bootstrap-admin', {
+    bootstrapSecret: BOOTSTRAP_SECRET,
+    email: ADMIN_EMAIL,
+    displayName: 'Lead Admin',
+    password: 'AdminStrongPassword!2026',
+  });
+  assert.equal(bootstrapRes.status, 201);
+  const adminCookie = extractSessionCookie(bootstrapRes.headers);
+  const adminCsrf = String(bootstrapRes.body.csrfToken);
+
+  const ownerInvite = await accountService.createInvitation(
+    {
+      userId: String((bootstrapRes.body.user as { id: string }).id),
+      email: ADMIN_EMAIL,
+      displayName: 'Lead Admin',
+      role: 'admin',
+      organizationId: 'org_run_apparel_internal',
+      organizationName: 'RUN APPAREL Technical Development',
+      isDevelopmentFixture: false,
+    },
+    {
+      email: 'owner@brand-host-test.example',
+      role: 'customer',
+      brandRole: 'owner',
+      organizationName: 'Host Test Brand',
+      inviteBaseUrl: 'https://setup.runapparel.example',
+    },
+  );
+  sentInvitationEmails.length = 0;
+
+  const acceptOwnerRes = await rawJsonRequest(port, 'POST', '/api/v1/auth/invitations/accept', {
+    token: ownerInvite.rawToken,
+    displayName: 'Brand Owner',
+    password: 'OwnerStrongPassword!2026',
+  });
+  assert.equal(acceptOwnerRes.status, 201);
+  const ownerCookie = extractSessionCookie(acceptOwnerRes.headers);
+  const ownerCsrf = String(acceptOwnerRes.body.csrfToken);
+
+  return {
+    port,
+    adminCookie,
+    adminCsrf,
+    ownerCookie,
+    ownerCsrf,
+    sentInvitationEmails,
+    async close() {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      store.driver.close?.();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('invitation endpoints ignore forged Host/Origin headers and fail closed in production without canonical base URL', async () => {
+  // 1. Production with PUBLIC_APP_URL and APP_BASE_URL unset -> fail closed with 503
+  const prodUnconfigured = await startInvitationTestServer({ NODE_ENV: 'production' });
+  try {
+    const forgedAuthInvite = await rawJsonRequest(
+      prodUnconfigured.port,
+      'POST',
+      '/api/v1/auth/invitations',
+      {
+        email: 'victim-admin@example.com',
+        role: 'customer',
+        organizationName: 'Forged Host Brand',
+      },
+      {
+        host: 'host-injection-marker.invalid',
+        origin: 'https://host-injection-marker.invalid',
+        cookie: prodUnconfigured.adminCookie,
+        'x-csrf-token': prodUnconfigured.adminCsrf,
+      },
+    );
+    assert.equal(forgedAuthInvite.status, 503);
+    assert.equal(forgedAuthInvite.body.code, 'INVITE_BASE_URL_UNCONFIGURED');
+    assert.equal(forgedAuthInvite.body.inviteUrl, undefined);
+
+    const forgedTeamInvite = await rawJsonRequest(
+      prodUnconfigured.port,
+      'POST',
+      '/api/v1/team/invitations',
+      {
+        email: 'victim-team@example.com',
+        brandRole: 'editor',
+      },
+      {
+        host: 'host-injection-marker.invalid',
+        origin: 'https://host-injection-marker.invalid',
+        cookie: prodUnconfigured.ownerCookie,
+        'x-csrf-token': prodUnconfigured.ownerCsrf,
+      },
+    );
+    assert.equal(forgedTeamInvite.status, 503);
+    assert.equal(forgedTeamInvite.body.code, 'INVITE_BASE_URL_UNCONFIGURED');
+    assert.equal(forgedTeamInvite.body.inviteUrl, undefined);
+    assert.equal(prodUnconfigured.sentInvitationEmails.length, 0);
+  } finally {
+    await prodUnconfigured.close();
+  }
+
+  // 2. Production with non-HTTPS PUBLIC_APP_URL -> fail closed with 503
+  const prodHttpOnly = await startInvitationTestServer({
+    NODE_ENV: 'production',
+    PUBLIC_APP_URL: 'http://studio.runapparel.example',
+  });
+  try {
+    const res = await rawJsonRequest(
+      prodHttpOnly.port,
+      'POST',
+      '/api/v1/auth/invitations',
+      {
+        email: 'victim-http@example.com',
+        role: 'customer',
+        organizationName: 'HTTP Brand',
+      },
+      {
+        host: 'host-injection-marker.invalid',
+        origin: 'https://host-injection-marker.invalid',
+        cookie: prodHttpOnly.adminCookie,
+        'x-csrf-token': prodHttpOnly.adminCsrf,
+      },
+    );
+    assert.equal(res.status, 503);
+    assert.equal(res.body.code, 'INVITE_BASE_URL_UNCONFIGURED');
+    assert.equal(prodHttpOnly.sentInvitationEmails.length, 0);
+  } finally {
+    await prodHttpOnly.close();
+  }
+
+  // 3. Production with canonical HTTPS PUBLIC_APP_URL -> forged Host/Origin never appear in response or email
+  const prodConfigured = await startInvitationTestServer({
+    NODE_ENV: 'production',
+    PUBLIC_APP_URL: 'https://studio.runapparel.example/app/?ignored=1',
+  });
+  try {
+    const authRes = await rawJsonRequest(
+      prodConfigured.port,
+      'POST',
+      '/api/v1/auth/invitations',
+      {
+        email: 'safe-admin-invite@example.com',
+        role: 'customer',
+        organizationName: 'Canonical Origin Brand',
+      },
+      {
+        host: 'host-injection-marker.invalid',
+        origin: 'https://host-injection-marker.invalid',
+        cookie: prodConfigured.adminCookie,
+        'x-csrf-token': prodConfigured.adminCsrf,
+      },
+    );
+    assert.equal(authRes.status, 201);
+    const authInviteUrl = String(authRes.body.inviteUrl ?? '');
+    assert.ok(authInviteUrl.startsWith('https://studio.runapparel.example/?invite=inv_'));
+    assert.ok(!authInviteUrl.includes('host-injection-marker.invalid'));
+    assert.equal(prodConfigured.sentInvitationEmails[0]?.inviteUrl, authInviteUrl);
+
+    const teamRes = await rawJsonRequest(
+      prodConfigured.port,
+      'POST',
+      '/api/v1/team/invitations',
+      {
+        email: 'safe-team-invite@example.com',
+        brandRole: 'viewer',
+      },
+      {
+        host: 'host-injection-marker.invalid',
+        origin: 'https://host-injection-marker.invalid',
+        cookie: prodConfigured.ownerCookie,
+        'x-csrf-token': prodConfigured.ownerCsrf,
+      },
+    );
+    assert.equal(teamRes.status, 201);
+    const teamInviteUrl = String(teamRes.body.inviteUrl ?? '');
+    assert.ok(teamInviteUrl.startsWith('https://studio.runapparel.example/?invite=inv_'));
+    assert.ok(!teamInviteUrl.includes('host-injection-marker.invalid'));
+    assert.equal(prodConfigured.sentInvitationEmails[1]?.inviteUrl, teamInviteUrl);
+  } finally {
+    await prodConfigured.close();
+  }
+
+  // 4. Non-production with unset env vars -> falls back to static local default, never Host header
+  const devUnconfigured = await startInvitationTestServer({ NODE_ENV: 'development' });
+  try {
+    const devRes = await rawJsonRequest(
+      devUnconfigured.port,
+      'POST',
+      '/api/v1/auth/invitations',
+      {
+        email: 'dev-invite@example.com',
+        role: 'customer',
+        organizationName: 'Dev Local Brand',
+      },
+      {
+        host: 'host-injection-marker.invalid',
+        origin: 'http://host-injection-marker.invalid',
+        cookie: devUnconfigured.adminCookie,
+        'x-csrf-token': devUnconfigured.adminCsrf,
+      },
+    );
+    assert.equal(devRes.status, 201);
+    const devInviteUrl = String(devRes.body.inviteUrl ?? '');
+    assert.ok(devInviteUrl.startsWith('http://127.0.0.1:3100/?invite=inv_'));
+    assert.ok(!devInviteUrl.includes('host-injection-marker.invalid'));
+    assert.equal(devUnconfigured.sentInvitationEmails[0]?.inviteUrl, devInviteUrl);
+  } finally {
+    await devUnconfigured.close();
   }
 });
