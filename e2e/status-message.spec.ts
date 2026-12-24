@@ -76,8 +76,12 @@ test.describe('StatusMessage persistent live regions', () => {
     const dialog = page.getByRole('dialog', { name: 'Bring in a file' });
     await dialog.waitFor();
 
-    const importStatus = dialog.locator('[data-testid="document-import-studio"] > [role="status"][aria-atomic="true"]');
-    const importAlert = dialog.locator('[data-testid="document-import-studio"] > [role="alert"][aria-atomic="true"]');
+    const importStatus = dialog.locator(
+      '[data-testid="document-import-studio"] > div > [role="status"][aria-atomic="true"]',
+    );
+    const importAlert = dialog.locator(
+      '[data-testid="document-import-studio"] > div > [role="alert"][aria-atomic="true"]',
+    );
 
     await expect(importStatus).toHaveCount(1);
     await expect(importAlert).toHaveCount(1);
@@ -146,8 +150,8 @@ test.describe('StatusMessage persistent live regions', () => {
     const filesSection = page.locator('section[aria-labelledby="drawings-files-title"]');
     await filesSection.waitFor();
 
-    const filesStatus = filesSection.locator('> [role="status"][aria-atomic="true"]');
-    const filesAlert = filesSection.locator('> [role="alert"][aria-atomic="true"]');
+    const filesStatus = filesSection.locator('> div > [role="status"][aria-atomic="true"]');
+    const filesAlert = filesSection.locator('> div > [role="alert"][aria-atomic="true"]');
     await expect(filesStatus).toHaveCount(1);
     await expect(filesAlert).toHaveCount(1);
     expect((await expectZeroHeightIdle(filesStatus)).ariaLive).toBe('polite');
@@ -168,6 +172,64 @@ test.describe('StatusMessage persistent live regions', () => {
     await page.screenshot({ path: '/tmp/status-message-pdf-studio.png' });
   });
 
+  test('ToastRegion keeps success toasts persistent, renders Dismiss outside role="status", and respects dialog Escape precedence', async ({
+    page,
+  }) => {
+    await signInAs(page, 'customer_alpha');
+    await page.goto('/');
+    await page.getByRole('heading', { name: 'Your tech packs', level: 1 }).waitFor();
+
+    // Create a new pack to trigger a real global success toast.
+    await page.getByRole('button', { name: 'New tech pack' }).click();
+    const createDialog = page.getByRole('dialog', { name: 'New tech pack' });
+    await createDialog.waitFor();
+    const radio = createDialog.getByRole('radio', { name: 'Jackets', exact: true });
+    await radio.locator('xpath=ancestor::label[1]').click();
+    await createDialog.getByRole('button', { name: 'Next' }).click();
+    const code = `TP-${Date.now().toString(36).toUpperCase()}`;
+    await createDialog.getByRole('textbox', { name: 'Product name' }).fill(`Toast Check ${code}`);
+    await createDialog.getByRole('textbox', { name: 'Style code' }).fill(code);
+    await createDialog.getByRole('button', { name: 'Next' }).click();
+    await createDialog.getByRole('button', { name: 'Create tech pack' }).click();
+    await page.getByTestId('editor-frame').waitFor();
+
+    const toast = page.getByTestId('toast-notification');
+    await expect(toast).toBeVisible();
+    await expect(toast).toContainText(`Created project ${code}`);
+
+    // The live region contains only the status text, with zero buttons or icons inside it.
+    const toastStatus = toast.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
+    await expect(toastStatus).toHaveCount(1);
+    await expect(toastStatus).toContainText(`Created project ${code}`);
+    await expect(toastStatus.locator('button')).toHaveCount(0);
+    await expect(toastStatus.locator('svg')).toHaveCount(0);
+    await expect(toastStatus).not.toContainText('Dismiss');
+
+    // Dismiss button renders as a sibling inside the toast banner wrapper.
+    const dismissButton = toast.getByRole('button', { name: 'Dismiss notification' });
+    await expect(dismissButton).toBeVisible();
+
+    await page.screenshot({ path: '/tmp/status-message-toast-persistent.png' });
+
+    // Wait beyond the former 6000ms auto-dismiss interval: toast must remain visible.
+    await page.waitForTimeout(6500);
+    await expect(toast).toBeVisible();
+
+    // Open a modal dialog while the toast is visible; first Escape closes the dialog only.
+    await page.getByTestId('editor-bar').getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Bring in a file' }).click();
+    const importDialog = page.getByRole('dialog', { name: 'Bring in a file' });
+    await expect(importDialog).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(importDialog).toHaveCount(0);
+    await expect(toast).toBeVisible();
+
+    // Second Escape with no modal dialog open dismisses the toast.
+    await page.keyboard.press('Escape');
+    await expect(toast).toHaveCount(0);
+  });
+
   test('MaterialLibraryDrawer keeps contiguous h2->h3->h4 headings, item-specific row labels, and live search status', async ({
     page,
   }) => {
@@ -184,8 +246,8 @@ test.describe('StatusMessage persistent live regions', () => {
     // Drawer root title is h2, and persistent live regions stay mounted inside the drawer.
     await expect(dialog.locator('h2')).toHaveText('Brand Fabric Library');
     const drawer = dialog.getByTestId('material-library-drawer');
-    await expect(drawer.locator('> [role="status"][aria-atomic="true"]')).toHaveCount(2);
-    await expect(drawer.locator('> [role="alert"][aria-atomic="true"]')).toHaveCount(2);
+    await expect(drawer.locator('> div > [role="status"][aria-atomic="true"]')).toHaveCount(2);
+    await expect(drawer.locator('> div > [role="alert"][aria-atomic="true"]')).toHaveCount(2);
 
     const uniqueCode = `LIB-A11Y-${Date.now().toString(36).slice(-4).toUpperCase()}`;
     const itemName = 'Heavyweight French Terry';
@@ -200,7 +262,9 @@ test.describe('StatusMessage persistent live regions', () => {
     await dialog.getByTestId('btn-save-library-form').click();
 
     // Visible action banner announces save via persistent role="status".
-    await expect(drawer.locator('> [role="status"]').first()).toContainText(`Added ${uniqueCode} to brand library.`);
+    await expect(drawer.locator('> div > [role="status"]').first()).toContainText(
+      `Added ${uniqueCode} to brand library.`,
+    );
 
     // Row action buttons have item-specific accessible names starting with visible button text.
     const expectedDetail = `${uniqueCode} ${itemName}`;

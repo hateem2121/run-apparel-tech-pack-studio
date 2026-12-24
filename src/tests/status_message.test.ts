@@ -50,11 +50,11 @@ test('StatusMessage routes info and success tones to polite role="status" and ke
     const status = extractContainer(html, 'status');
     const alert = extractContainer(html, 'alert');
 
+    assert.match(html, /^<div[^>]*data-testid="live-banner"/);
     assert.match(status.attrs, /aria-live="polite"/);
     assert.match(status.attrs, /aria-atomic="true"/);
-    assert.match(status.attrs, /data-testid="live-banner"/);
     assert.doesNotMatch(status.attrs, /\bh-0\b/);
-    assert.match(status.inner, /Saved material changes\./);
+    assert.equal(status.inner, 'Saved material changes.');
 
     assert.match(alert.attrs, /aria-live="assertive"/);
     assert.match(alert.attrs, /\bh-0\b/);
@@ -75,15 +75,15 @@ test('StatusMessage routes error tone to assertive role="alert" with no polite o
   const status = extractContainer(html, 'status');
   const alert = extractContainer(html, 'alert');
 
+  assert.match(html, /^<div[^>]*data-testid="pdf-studio-status-banner"/);
   assert.match(status.attrs, /\bh-0\b/);
   assert.equal(status.inner, '');
 
   assert.match(alert.attrs, /aria-live="assertive"/);
   assert.doesNotMatch(alert.attrs, /aria-live="polite"/);
   assert.match(alert.attrs, /aria-atomic="true"/);
-  assert.match(alert.attrs, /data-testid="pdf-studio-status-banner"/);
   assert.doesNotMatch(alert.attrs, /\bh-0\b/);
-  assert.match(alert.inner, /Could not generate preview\./);
+  assert.equal(alert.inner, 'Could not generate preview.');
 });
 
 test('StatusMessage visuallyHidden renders active container with sr-only and omits banner controls', () => {
@@ -94,6 +94,7 @@ test('StatusMessage visuallyHidden renders active container with sr-only and omi
       visuallyHidden: true,
       onDismiss: () => undefined,
       action: React.createElement('button', { type: 'button' }, 'Refresh'),
+      icon: React.createElement('svg', { 'aria-hidden': 'true' }),
     }),
   );
 
@@ -104,36 +105,63 @@ test('StatusMessage visuallyHidden renders active container with sr-only and omi
   assert.equal(status.inner, 'Added SEW-03.');
   assert.doesNotMatch(html, /Refresh/);
   assert.doesNotMatch(html, /Dismiss/);
+  assert.doesNotMatch(html, /<svg/);
   assert.equal(alert.inner, '');
 });
 
-test('StatusMessage renders dismiss button with accessible label and custom action inside active container', () => {
-  const html = renderToStaticMarkup(
-    React.createElement(StatusMessage, {
-      message: 'Preview is out of date.',
-      tone: 'info',
-      onDismiss: () => undefined,
-      dismissLabel: 'Dismiss status message',
-      dismissVariant: 'link',
-      action: React.createElement('button', { type: 'button' }, 'Refresh preview'),
-    }),
-  );
+test('StatusMessage keeps icon, action, and dismiss button outside role="status" and role="alert"', () => {
+  for (const tone of ['info', 'error'] as const) {
+    const html = renderToStaticMarkup(
+      React.createElement(StatusMessage, {
+        message: 'Preview is out of date.',
+        title: 'Preview notice',
+        tone,
+        testId: 'action-banner',
+        icon: React.createElement('span', { 'data-testid': 'banner-icon', 'aria-hidden': 'true' }, '!'),
+        onDismiss: () => undefined,
+        dismissLabel: 'Dismiss status message',
+        dismissVariant: 'link',
+        action: React.createElement('button', { type: 'button' }, 'Refresh preview'),
+      }),
+    );
 
-  assert.match(html, /Preview is out of date\./);
-  assert.match(html, /Refresh preview/);
-  assert.match(html, /aria-label="Dismiss status message"/);
-  assert.match(html, />Dismiss<\/button>/);
+    const status = extractContainer(html, 'status');
+    const alert = extractContainer(html, 'alert');
+    const active = tone === 'error' ? alert : status;
+    const inactive = tone === 'error' ? status : alert;
 
-  // When idle, neither action nor dismiss button is rendered.
+    assert.match(html, /^<div[^>]*data-testid="action-banner"/);
+    assert.match(active.inner, /<p class="font-bold">Preview notice<\/p>/);
+    assert.match(active.inner, /<p class="mt-1">Preview is out of date\.<\/p>/);
+    assert.equal(inactive.inner, '');
+
+    // Neither live region contains any <button>, action text, dismiss text, or decorative icon.
+    for (const region of [status, alert]) {
+      assert.doesNotMatch(region.inner, /<button\b/i);
+      assert.doesNotMatch(region.inner, /Refresh preview/);
+      assert.doesNotMatch(region.inner, /Dismiss/);
+      assert.doesNotMatch(region.inner, /banner-icon/);
+    }
+
+    // Sibling icon, action button, and dismiss button render inside the shared wrapper container.
+    assert.match(html, /data-testid="banner-icon"/);
+    assert.match(html, /<button type="button">Refresh preview<\/button>/);
+    assert.match(html, /aria-label="Dismiss status message"/);
+    assert.match(html, />Dismiss<\/button>/);
+  }
+
+  // When idle, neither icon, action, nor dismiss button is rendered.
   const idleHtml = renderToStaticMarkup(
     React.createElement(StatusMessage, {
       message: null,
       tone: 'info',
+      icon: React.createElement('span', { 'data-testid': 'banner-icon', 'aria-hidden': 'true' }, '!'),
       onDismiss: () => undefined,
       dismissLabel: 'Dismiss status message',
       action: React.createElement('button', { type: 'button' }, 'Refresh preview'),
     }),
   );
+  assert.doesNotMatch(idleHtml, /banner-icon/);
   assert.doesNotMatch(idleHtml, /Refresh preview/);
   assert.doesNotMatch(idleHtml, /Dismiss/);
 });
