@@ -162,7 +162,7 @@ function ReadinessWarningCard({
  * Factory PDF Studio rebuilt on Paper & Ink building blocks (Plan 4, Task 4).
  * Renders the real generated PDF binary via PDF.js (`enableXfa: false`, no sandbox),
  * keeps phone first screens at 15 controls or fewer by holding print settings in a
- * Sheet below 1024px, and groups PDF sections under the shared seven step names.
+ * Sheet below 1536px (`2xl`), and groups PDF sections under the shared seven step names.
  */
 export function FactoryPdfStudio({
   project,
@@ -804,10 +804,10 @@ export function FactoryPdfStudio({
   });
 
   return (
-    <div data-testid="pdf-publishing-studio" className="flex min-w-0 flex-col gap-3 font-display text-body text-text">
-      {/* Compact single-row action & readiness header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-panel bg-surface px-3 py-2 xl:flex-nowrap">
-        <div className="flex flex-wrap items-center gap-1.5 xl:flex-nowrap">
+    <div data-testid="pdf-publishing-studio" className="flex min-w-0 flex-col gap-2.5 font-display text-body text-text">
+      {/* Compact action & readiness header */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 rounded-panel bg-surface px-3 py-1.5 2xl:flex-nowrap">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             variant="primary"
             size="small"
@@ -841,6 +841,13 @@ export function FactoryPdfStudio({
             />
           </div>
 
+          <div className="shrink-0 2xl:hidden">
+            <Button size="small" className="shrink-0 whitespace-nowrap" onPress={() => setSettingsSheetOpen(true)}>
+              <SlidersHorizontal aria-hidden className="size-4 shrink-0" />
+              {PDF_STUDIO.printSettings}
+            </Button>
+          </div>
+
           <span aria-hidden className="hidden h-5 w-px shrink-0 bg-line lg:inline-block" />
 
           <div className="hidden shrink-0 items-center gap-0.5 lg:flex">
@@ -868,13 +875,6 @@ export function FactoryPdfStudio({
             >
               <Save aria-hidden className="size-4 shrink-0" />
               {isSavingConfig ? PDF_STUDIO.saving : PDF_STUDIO.saveSettingsShort}
-            </Button>
-          </div>
-
-          <div className="lg:hidden">
-            <Button size="small" onPress={() => setSettingsSheetOpen(true)}>
-              <SlidersHorizontal aria-hidden className="size-4" />
-              {PDF_STUDIO.printSettings}
             </Button>
           </div>
 
@@ -1002,19 +1002,19 @@ export function FactoryPdfStudio({
         dismissLabel="Dismiss status message"
       />
 
-      {/* Main layout: settings on desktop (left) + PDF preview (right) */}
-      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">
-        <aside className="hidden min-w-0 lg:col-span-4 lg:block">
+      {/* Main layout: settings on wide desktop (left) + PDF preview (right) */}
+      <div className="grid min-w-0 grid-cols-1 gap-4 2xl:grid-cols-12">
+        <aside className="hidden min-w-0 2xl:col-span-4 2xl:block">
           <div className="rounded-panel bg-wash p-3">{settingsContent}</div>
         </aside>
 
-        <div className="flex min-w-0 flex-col gap-3 lg:col-span-8">
-          {/* Compact single-row preview toolbar */}
+        <div className="flex min-w-0 flex-col gap-2.5 2xl:col-span-8">
+          {/* Responsive preview toolbar */}
           <div
             data-testid="pdf-preview-toolbar"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-panel bg-surface px-3 py-2 xl:flex-nowrap"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-panel bg-surface px-3 py-1.5"
           >
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <div className="flex min-w-[min(100%,18rem)] flex-1 items-center gap-1.5">
               <Button
                 size="small"
                 aria-label="Previous PDF page"
@@ -1054,7 +1054,7 @@ export function FactoryPdfStudio({
               </Button>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {currentPageSummary && (
                 <div className="hidden sm:inline-flex" data-testid="pdf-paper-chip">
                   <StatusChip tone="todo">
@@ -1062,7 +1062,7 @@ export function FactoryPdfStudio({
                   </StatusChip>
                 </div>
               )}
-              <div className="hidden w-24 shrink-0 sm:block">
+              <div className="w-24 shrink-0">
                 <Select
                   label="Zoom"
                   hideLabel
@@ -1122,7 +1122,7 @@ export function FactoryPdfStudio({
           <ScrollableRegion
             ref={previewViewportRef}
             aria-label={`PDF page ${activePageNumber} preview viewport`}
-            className="min-w-0 rounded-panel bg-wash p-3"
+            className="min-w-0 rounded-panel bg-wash p-2.5"
           >
             {pdfJsRenderError && (
               <p role="alert" className="mb-3 rounded-card bg-surface p-3 text-label text-danger">
@@ -1158,7 +1158,7 @@ export function FactoryPdfStudio({
         </div>
       </div>
 
-      {/* Print settings Sheet for phones & tablets (< 1024px) */}
+      {/* Print settings Sheet for phones, tablets, and laptops (< 1536px) */}
       {settingsSheetOpen && (
         <Sheet
           title={PDF_STUDIO.printSettings}

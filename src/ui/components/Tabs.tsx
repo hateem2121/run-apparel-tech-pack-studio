@@ -31,7 +31,7 @@ export function TabList<T extends object>({ compact, ...props }: TabListProps<T>
         props.className,
         (extra) =>
           `flex max-w-full gap-1 rounded-button bg-wash p-1 forced-colors:border forced-colors:border-[ButtonBorder] ${
-            compact ? 'w-full flex-nowrap' : 'w-fit flex-wrap'
+            compact ? 'w-full flex-wrap' : 'w-fit flex-wrap'
           } ${extra ?? ''}`,
       )}
     />
