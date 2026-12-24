@@ -1,5 +1,5 @@
 import { BookmarkPlus, Link2, Unlink } from 'lucide-react';
-import { forwardRef, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type Ref, useEffect, useRef, useState } from 'react';
 import { formatDimensionDisplay, formatImperialFraction } from '../../../domain/measurementEngine';
 import { createUserTraceableNumber, type PointOfMeasure, type SizeEntry } from '../../../domain/schemas';
 import { Button } from '../../components/Button';
@@ -28,6 +28,7 @@ export type MeasurementCardProps = {
   /** The drawing with this measurement's pin, when there is one. */
   sketch?: ReactNode;
   focusRequest?: { pomId: string; field: MeasurementCardFocusField; nonce: number } | null;
+  ref?: Ref<HTMLHeadingElement>;
 };
 
 /** A measurement counts as filled in once its starting value is set (matching stepStatus). */
@@ -35,22 +36,20 @@ export function isMeasurementFilled(pom: PointOfMeasure): boolean {
   return pom.baseSizeValue.value !== null && pom.baseSizeValue.origin !== 'missing';
 }
 
-export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardProps>(function MeasurementCard(
-  {
-    pom,
-    sizes,
-    isReadOnly,
-    actorId,
-    onChange,
-    onDelete,
-    onSaveToLibrary,
-    onDetachFromLibrary,
-    savingToLibrary,
-    sketch,
-    focusRequest,
-  },
-  headingRef,
-) {
+export function MeasurementCard({
+  pom,
+  sizes,
+  isReadOnly,
+  actorId,
+  onChange,
+  onDelete,
+  onSaveToLibrary,
+  onDetachFromLibrary,
+  savingToLibrary,
+  sketch,
+  focusRequest,
+  ref: headingRef,
+}: MeasurementCardProps) {
   const [editingMeta, setEditingMeta] = useState(false);
   const [highlightedField, setHighlightedField] = useState<MeasurementCardFocusField | null>(null);
   const localHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -319,4 +318,4 @@ export const MeasurementCard = forwardRef<HTMLHeadingElement, MeasurementCardPro
       )}
     </article>
   );
-});
+}
