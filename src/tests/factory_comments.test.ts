@@ -712,14 +712,468 @@ test('HTTP endpoints enforce auth for factory-workspaces and live threaded facto
     });
     assert.equal(adminRes.status, 200);
 
-    // Customer receives 403
+    // Customer receives 200 with only linked factories (empty when none are linked to customer_alpha)
     const customerRes = await fetch(`${baseUrl}/api/v1/auth/factory-workspaces`, {
       headers: { 'x-dev-actor-fixture': 'customer_alpha' },
     });
-    assert.equal(customerRes.status, 403);
+    assert.equal(customerRes.status, 200);
+    const customerData = (await customerRes.json()) as { workspaces: Array<{ id: string; name: string }> };
+    assert.deepEqual(customerData.workspaces, []);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     srvStore.driver.close?.();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('brand-scoped factory sharing, partner invites, guest links, RBAC guardrails, and audit events', async () => {
+  const { createTechPackExpressApp } = await import('../../server');
+  const { EphemeralFilesystemR2Driver } = await import('../server/cloudStorageAbstraction');
+  const { AccountSessionService, SESSION_COOKIE_NAME } = await import('../server/securityService');
+  const { SubmissionWorkflowService } = await import('../server/submissionWorkflowService');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-brand-factory-sharing-'));
+  const dbPath = path.join(tmpDir, 'studio.sqlite');
+  const store = new SqliteTechPackStore(dbPath);
+  store.seedDevelopmentStarterIfEmpty();
+  const r2Driver = new EphemeralFilesystemR2Driver(path.join(tmpDir, 'r2'));
+  const accountSvc = new AccountSessionService(store.driver, {
+    env: {
+      NODE_ENV: 'test',
+      ALLOW_DEV_AUTH_FIXTURES: 'false',
+      ADMIN_BOOTSTRAP_TOKEN: 'brand-factory-bootstrap-2026',
+    },
+  });
+  const workflowSvc = new SubmissionWorkflowService(store, r2Driver, accountSvc);
+  const app = createTechPackExpressApp({
+    projectStore: store,
+    r2Driver,
+    accountService: accountSvc,
+    workflowService: workflowSvc,
+    autoBackup: null,
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      ALLOW_DEV_AUTH_FIXTURES: 'false',
+      ADMIN_BOOTSTRAP_TOKEN: 'brand-factory-bootstrap-2026',
+    },
+  });
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const authHeaders = (sessionToken: string, csrfToken: string) => ({
+    cookie: `${SESSION_COOKIE_NAME}=${sessionToken}`,
+    'x-csrf-token': csrfToken,
+    'content-type': 'application/json',
+  });
+
+  try {
+    // 1. Bootstrap admin + Brand A (owner, editor, viewer) + Brand B (owner) + an unrelated factory
+    const adminBoot = await accountSvc.bootstrapFirstAdmin(
+      {
+        bootstrapSecret: 'brand-factory-bootstrap-2026',
+        email: 'admin@brand-share.test',
+        displayName: 'Platform Admin',
+        password: 'AdminStrongPassword!2026',
+      },
+      { ADMIN_BOOTSTRAP_TOKEN: 'brand-factory-bootstrap-2026' },
+    );
+    const adminActor: ActorIdentity = {
+      userId: adminBoot.user.id,
+      displayName: adminBoot.user.displayName,
+      email: adminBoot.user.email,
+      role: 'admin',
+      organizationId: adminBoot.user.organizationId,
+      organizationName: adminBoot.user.organizationName,
+      isDevelopmentFixture: false,
+      accountStatus: 'active',
+    };
+
+    const brandAInv = await accountSvc.createInvitation(adminActor, {
+      email: 'owner-a@brand.test',
+      role: 'customer',
+      organizationName: 'Brand Alpha Studio',
+    });
+    const brandAOwner = await accountSvc.acceptInvitation({
+      rawToken: brandAInv.rawToken,
+      displayName: 'Alpha Owner',
+      password: 'BrandOwnerPassword!2026',
+    });
+    const brandAOwnerHeaders = authHeaders(brandAOwner.rawSessionToken, brandAOwner.csrfToken);
+
+    // Brand A invites an editor and a viewer
+    const editorInvRes = await fetch(`${baseUrl}/api/v1/team/invitations`, {
+      method: 'POST',
+      headers: brandAOwnerHeaders,
+      body: JSON.stringify({ email: 'editor-a@brand.test', brandRole: 'editor' }),
+    });
+    assert.equal(editorInvRes.status, 201);
+    const editorInv = (await editorInvRes.json()) as { previewInvitationToken: string };
+    const brandAEditor = await accountSvc.acceptInvitation({
+      rawToken: editorInv.previewInvitationToken,
+      displayName: 'Alpha Editor',
+      password: 'BrandEditorPassword!2026',
+    });
+    const brandAEditorHeaders = authHeaders(brandAEditor.rawSessionToken, brandAEditor.csrfToken);
+
+    const viewerInvRes = await fetch(`${baseUrl}/api/v1/team/invitations`, {
+      method: 'POST',
+      headers: brandAOwnerHeaders,
+      body: JSON.stringify({ email: 'viewer-a@brand.test', brandRole: 'viewer' }),
+    });
+    assert.equal(viewerInvRes.status, 201);
+    const viewerInv = (await viewerInvRes.json()) as { previewInvitationToken: string };
+    const brandAViewer = await accountSvc.acceptInvitation({
+      rawToken: viewerInv.previewInvitationToken,
+      displayName: 'Alpha Viewer',
+      password: 'BrandViewerPassword!2026',
+    });
+    const brandAViewerHeaders = authHeaders(brandAViewer.rawSessionToken, brandAViewer.csrfToken);
+
+    // Brand B owner + unrelated factory workspace provisioned by admin
+    const brandBInv = await accountSvc.createInvitation(adminActor, {
+      email: 'owner-b@brand.test',
+      role: 'customer',
+      organizationName: 'Brand Beta Studio',
+    });
+    const brandBOwner = await accountSvc.acceptInvitation({
+      rawToken: brandBInv.rawToken,
+      displayName: 'Beta Owner',
+      password: 'BrandBetaPassword!2026',
+    });
+    const brandBOwnerHeaders = authHeaders(brandBOwner.rawSessionToken, brandBOwner.csrfToken);
+
+    const unrelatedFacInv = await accountSvc.createInvitation(adminActor, {
+      email: 'qa@unrelated-factory.test',
+      role: 'factory',
+      organizationName: 'Unrelated Staff Factory',
+    });
+    const unrelatedFac = await accountSvc.acceptInvitation({
+      rawToken: unrelatedFacInv.rawToken,
+      displayName: 'Unrelated QA',
+      password: 'FactoryStrongPassword!2026',
+    });
+    const unrelatedFactoryOrgId = unrelatedFac.user.organizationId;
+
+    // Create and submit a project owned by Brand A, then edit working draft with a private canary
+    const brandAOwnerActor: ActorIdentity = {
+      userId: brandAOwner.user.id,
+      displayName: brandAOwner.user.displayName,
+      email: brandAOwner.user.email,
+      role: 'customer',
+      brandRole: 'owner',
+      isOrgOwner: true,
+      organizationId: brandAOwner.user.organizationId,
+      organizationName: brandAOwner.user.organizationName,
+      isDevelopmentFixture: false,
+      accountStatus: 'active',
+    };
+    const project = await store.createProject(brandAOwnerActor, {
+      styleCode: 'TRAIL-01',
+      styleName: 'Trail Hoodie',
+      categoryId: 'jackets_outerwear',
+    });
+    await workflowSvc.createSubmission(brandAOwnerActor, project.id, {
+      customerNotes: 'Submitted snapshot for factory handoff',
+      confirmedByUser: true,
+      includeSubmissionPdf: false,
+    });
+    const PRIVATE_DRAFT_CANARY = 'SECRET_UNSUBMITTED_DRAFT_NOTE_42';
+    await store.updateProject(brandAOwnerActor, {
+      project: {
+        ...project,
+        revisionNotes: PRIVATE_DRAFT_CANARY,
+      },
+    });
+
+    // 2. Unlinked factory is NOT visible to Brand A and returns 403 on PUT factory-sharing
+    const initialWorkspacesRes = await fetch(`${baseUrl}/api/v1/auth/factory-workspaces`, {
+      headers: brandAOwnerHeaders,
+    });
+    assert.equal(initialWorkspacesRes.status, 200);
+    assert.deepEqual(((await initialWorkspacesRes.json()) as { workspaces: unknown[] }).workspaces, []);
+
+    const shareUnlinkedRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}/factory-sharing`, {
+      method: 'PUT',
+      headers: brandAOwnerHeaders,
+      body: JSON.stringify({ organizationIds: [unrelatedFactoryOrgId] }),
+    });
+    assert.equal(shareUnlinkedRes.status, 403);
+
+    // 3. Role escalation & non-owner guards on POST /api/v1/team/factory-invitations
+    for (const badRole of ['staff', 'admin', 'customer']) {
+      const escRes = await fetch(`${baseUrl}/api/v1/team/factory-invitations`, {
+        method: 'POST',
+        headers: brandAOwnerHeaders,
+        body: JSON.stringify({
+          email: `esc-${badRole}@factory.test`,
+          factoryName: 'Escalation Factory',
+          role: badRole,
+        }),
+      });
+      assert.equal(escRes.status, 403, `must reject role=${badRole}`);
+    }
+
+    const editorTryInvite = await fetch(`${baseUrl}/api/v1/team/factory-invitations`, {
+      method: 'POST',
+      headers: brandAEditorHeaders,
+      body: JSON.stringify({ email: 'new@factory.test', factoryName: 'Editor Factory' }),
+    });
+    assert.equal(editorTryInvite.status, 403, 'only brand owners can invite factory partners');
+
+    const viewerTryInvite = await fetch(`${baseUrl}/api/v1/team/factory-invitations`, {
+      method: 'POST',
+      headers: brandAViewerHeaders,
+      body: JSON.stringify({ email: 'new@factory.test', factoryName: 'Viewer Factory' }),
+    });
+    assert.equal(viewerTryInvite.status, 403);
+
+    const inviteUnlinkedOrg = await fetch(`${baseUrl}/api/v1/team/factory-invitations`, {
+      method: 'POST',
+      headers: brandAOwnerHeaders,
+      body: JSON.stringify({
+        email: 'hijack@unrelated-factory.test',
+        factoryOrganizationId: unrelatedFactoryOrgId,
+      }),
+    });
+    assert.equal(inviteUnlinkedOrg.status, 403, 'cannot invite into unlinked factory org');
+
+    // 4. Brand A owner invites a new factory partner with pre-sharing
+    const facInviteRes = await fetch(`${baseUrl}/api/v1/team/factory-invitations`, {
+      method: 'POST',
+      headers: brandAOwnerHeaders,
+      body: JSON.stringify({
+        email: 'ops@northstar-knitwear.test',
+        factoryName: 'Northstar Knitwear Ltd',
+        projectId: project.id,
+      }),
+    });
+    assert.equal(facInviteRes.status, 201);
+    const facInviteBody = (await facInviteRes.json()) as {
+      invitation: { role: string; organizationId: string };
+      factoryWorkspace: { id: string; name: string; linkStatus: string };
+      sharedWithFactoryOrganizationIds: string[];
+      previewInvitationToken: string;
+    };
+    assert.equal(facInviteBody.invitation.role, 'factory');
+    assert.equal(facInviteBody.factoryWorkspace.name, 'Northstar Knitwear Ltd');
+    assert.equal(facInviteBody.factoryWorkspace.linkStatus, 'invited');
+    assert.deepEqual(facInviteBody.sharedWithFactoryOrganizationIds, [facInviteBody.factoryWorkspace.id]);
+
+    // Brand B still sees zero factory workspaces (strict tenant isolation)
+    const brandBWorkspacesRes = await fetch(`${baseUrl}/api/v1/auth/factory-workspaces`, {
+      headers: brandBOwnerHeaders,
+    });
+    assert.equal(brandBWorkspacesRes.status, 200);
+    assert.deepEqual(((await brandBWorkspacesRes.json()) as { workspaces: unknown[] }).workspaces, []);
+
+    // Brand B cannot change sharing on Brand A's project
+    const brandBShareA = await fetch(`${baseUrl}/api/v1/projects/${project.id}/factory-sharing`, {
+      method: 'PUT',
+      headers: brandBOwnerHeaders,
+      body: JSON.stringify({ organizationIds: [] }),
+    });
+    assert.equal(brandBShareA.status, 403);
+
+    // 5. Recipient activates factory account -> link becomes active -> factory reads snapshot and posts comment
+    const acceptedFactory = await accountSvc.acceptInvitation({
+      rawToken: facInviteBody.previewInvitationToken,
+      displayName: 'Northstar QA',
+      password: 'NorthstarPassword!2026',
+    });
+    const factoryHeaders = authHeaders(acceptedFactory.rawSessionToken, acceptedFactory.csrfToken);
+
+    const linkedAfterAcceptRes = await fetch(`${baseUrl}/api/v1/auth/factory-workspaces`, {
+      headers: brandAViewerHeaders, // Viewer can inspect linked workspaces read-only
+    });
+    assert.equal(linkedAfterAcceptRes.status, 200);
+    const linkedAfterAccept = (await linkedAfterAcceptRes.json()) as {
+      workspaces: Array<{ id: string; name: string; linkStatus: string }>;
+    };
+    assert.deepEqual(linkedAfterAccept.workspaces, [
+      { id: facInviteBody.factoryWorkspace.id, name: 'Northstar Knitwear Ltd', linkStatus: 'active' },
+    ]);
+
+    // Factory cannot browse factory workspaces
+    const factoryBrowseRes = await fetch(`${baseUrl}/api/v1/auth/factory-workspaces`, {
+      headers: factoryHeaders,
+    });
+    assert.equal(factoryBrowseRes.status, 403);
+
+    // Factory reads submitted snapshot (no private draft canary!) and posts a comment
+    const factoryProjectRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}`, {
+      headers: factoryHeaders,
+    });
+    assert.equal(factoryProjectRes.status, 200);
+    const factoryProjectBody = (await factoryProjectRes.json()) as {
+      project: { revisionNotes: string; sharedWithFactoryOrganizationIds?: string[] };
+    };
+    assert.ok(!factoryProjectBody.project.revisionNotes.includes(PRIVATE_DRAFT_CANARY));
+    assert.equal(factoryProjectBody.project.sharedWithFactoryOrganizationIds, undefined);
+
+    const factoryCommentRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}/factory-comments`, {
+      method: 'POST',
+      headers: factoryHeaders,
+      body: JSON.stringify({ about: 'General', text: 'Can we confirm drawcord aglet finish?' }),
+    });
+    assert.equal(factoryCommentRes.status, 201);
+
+    // Brand editor can update factory sharing; brand viewer gets 403
+    const viewerShareRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}/factory-sharing`, {
+      method: 'PUT',
+      headers: brandAViewerHeaders,
+      body: JSON.stringify({ organizationIds: [] }),
+    });
+    assert.equal(viewerShareRes.status, 403);
+
+    const editorShareRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}/factory-sharing`, {
+      method: 'PUT',
+      headers: brandAEditorHeaders,
+      body: JSON.stringify({ organizationIds: [facInviteBody.factoryWorkspace.id] }),
+    });
+    assert.equal(editorShareRes.status, 200);
+
+    // 6. Expiring passcode-protected guest share links (create, inspect, comment, revoke)
+    const viewerCreateGuestRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}/guest-links`, {
+      method: 'POST',
+      headers: brandAViewerHeaders,
+      body: JSON.stringify({ label: 'Viewer Attempt', expiresInDays: 14 }),
+    });
+    assert.equal(viewerCreateGuestRes.status, 403);
+
+    const createGuestRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}/guest-links`, {
+      method: 'POST',
+      headers: brandAEditorHeaders,
+      body: JSON.stringify({
+        label: 'Sample Quote — Apex Textiles',
+        expiresInDays: 14,
+        passcode: 'APEX2026',
+        allowComments: true,
+      }),
+    });
+    assert.equal(createGuestRes.status, 201);
+    const createdGuest = (await createGuestRes.json()) as {
+      link: { id: string; label: string; hasPasscode: boolean; isActive: boolean };
+      rawToken: string;
+      shareUrl: string;
+    };
+    assert.equal(createdGuest.link.label, 'Sample Quote — Apex Textiles');
+    assert.equal(createdGuest.link.hasPasscode, true);
+    assert.equal(createdGuest.link.isActive, true);
+
+    // Viewer can list guest links read-only
+    const viewerListGuestsRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}/guest-links`, {
+      headers: brandAViewerHeaders,
+    });
+    assert.equal(viewerListGuestsRes.status, 200);
+    assert.equal(((await viewerListGuestsRes.json()) as { links: unknown[] }).links.length, 1);
+
+    // Without passcode: requiresPasscode=true and project=null (no leak)
+    const noPassRes = await fetch(`${baseUrl}/api/v1/guest-links/${encodeURIComponent(createdGuest.rawToken)}`);
+    assert.equal(noPassRes.status, 200);
+    const noPassBody = (await noPassRes.json()) as { requiresPasscode: boolean; project: unknown };
+    assert.equal(noPassBody.requiresPasscode, true);
+    assert.equal(noPassBody.project, null);
+
+    // Wrong passcode: 403 INVALID_PASSCODE
+    const wrongPassRes = await fetch(`${baseUrl}/api/v1/guest-links/${encodeURIComponent(createdGuest.rawToken)}`, {
+      headers: { 'x-guest-passcode': 'WRONGPASS' },
+    });
+    assert.equal(wrongPassRes.status, 403);
+    assert.equal(((await wrongPassRes.json()) as { code: string }).code, 'INVALID_PASSCODE');
+
+    // Correct passcode: returns locked submitted snapshot without private draft or Northstar factory comment
+    const unlockedRes = await fetch(`${baseUrl}/api/v1/guest-links/${encodeURIComponent(createdGuest.rawToken)}`, {
+      headers: { 'x-guest-passcode': 'APEX2026' },
+    });
+    assert.equal(unlockedRes.status, 200);
+    const unlockedBody = (await unlockedRes.json()) as {
+      requiresPasscode: boolean;
+      hasSubmittedSnapshot: boolean;
+      project: { revisionNotes: string; sharedWithFactoryOrganizationIds?: string[] };
+      comments: Array<{ text: string }>;
+    };
+    assert.equal(unlockedBody.requiresPasscode, false);
+    assert.equal(unlockedBody.hasSubmittedSnapshot, true);
+    assert.ok(!unlockedBody.project.revisionNotes.includes(PRIVATE_DRAFT_CANARY));
+    assert.equal(unlockedBody.project.sharedWithFactoryOrganizationIds, undefined);
+    assert.deepEqual(unlockedBody.comments, [], 'guest does not see factory account comments');
+
+    // Guest posts an attributed comment
+    const guestCommentRes = await fetch(
+      `${baseUrl}/api/v1/guest-links/${encodeURIComponent(createdGuest.rawToken)}/comments`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-guest-passcode': 'APEX2026' },
+        body: JSON.stringify({
+          authorName: 'Tariq (Apex)',
+          companyName: 'Apex Textiles',
+          about: 'General',
+          text: 'MOQ is 300 pcs per colorway for 420gsm fleece.',
+        }),
+      },
+    );
+    assert.equal(guestCommentRes.status, 201);
+    const guestCommentBody = (await guestCommentRes.json()) as { comment: { source: string; author: string } };
+    assert.equal(guestCommentBody.comment.source, 'guest_link');
+    assert.equal(guestCommentBody.comment.author, 'Tariq (Apex)');
+
+    // Northstar factory does NOT see the guest comment
+    const factoryAfterGuestRes = await fetch(`${baseUrl}/api/v1/projects/${project.id}`, {
+      headers: factoryHeaders,
+    });
+    const factoryAfterGuest = (await factoryAfterGuestRes.json()) as {
+      project: { factoryComments?: Array<{ source: string }> };
+    };
+    assert.ok(
+      (factoryAfterGuest.project.factoryComments ?? []).every((c) => c.source === 'factory_account'),
+      'factory accounts must never see guest link comments',
+    );
+
+    // Viewer cannot revoke; editor revokes and access is blocked immediately
+    const viewerRevokeRes = await fetch(
+      `${baseUrl}/api/v1/projects/${project.id}/guest-links/${encodeURIComponent(createdGuest.link.id)}`,
+      { method: 'DELETE', headers: brandAViewerHeaders },
+    );
+    assert.equal(viewerRevokeRes.status, 403);
+
+    const revokeRes = await fetch(
+      `${baseUrl}/api/v1/projects/${project.id}/guest-links/${encodeURIComponent(createdGuest.link.id)}`,
+      { method: 'DELETE', headers: brandAEditorHeaders },
+    );
+    assert.equal(revokeRes.status, 200);
+
+    const afterRevokeRead = await fetch(`${baseUrl}/api/v1/guest-links/${encodeURIComponent(createdGuest.rawToken)}`, {
+      headers: { 'x-guest-passcode': 'APEX2026' },
+    });
+    assert.equal(afterRevokeRead.status, 403);
+    assert.equal(((await afterRevokeRead.json()) as { code: string }).code, 'GUEST_LINK_REVOKED');
+
+    const afterRevokeComment = await fetch(
+      `${baseUrl}/api/v1/guest-links/${encodeURIComponent(createdGuest.rawToken)}/comments`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-guest-passcode': 'APEX2026' },
+        body: JSON.stringify({ authorName: 'Tariq', text: 'Should be blocked' }),
+      },
+    );
+    assert.equal(afterRevokeComment.status, 403);
+
+    // 7. Verify audit events were recorded for all 4 operations
+    const auditRows = await store.driver
+      .prepare('SELECT action FROM audit_events WHERE organization_id = ?')
+      .bind(brandAOwner.user.organizationId)
+      .all<{ action: string }>();
+    const actions = new Set(auditRows.map((r) => r.action));
+    assert.ok(actions.has('factory.sharing_updated'), 'audit event for factory sharing update');
+    assert.ok(actions.has('factory.invitation_created'), 'audit event for factory invitation');
+    assert.ok(actions.has('guest_link.created'), 'audit event for guest link creation');
+    assert.ok(actions.has('guest_link.revoked'), 'audit event for guest link revocation');
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    store.driver.close?.();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

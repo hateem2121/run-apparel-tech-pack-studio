@@ -50,11 +50,13 @@ export type FactoryCommentReply = z.infer<typeof FactoryCommentReplySchema>;
 
 export const FactoryCommentSchema = z.object({
   id: z.string().min(1),
-  source: z.enum(['reading_copy_file', 'factory_account']),
+  source: z.enum(['reading_copy_file', 'factory_account', 'guest_link']),
   author: z.string().max(120),
   factory: z.string().max(140).default(''),
   /** For comments from factory accounts: the factory workspace, written by the server. */
   factoryOrganizationId: z.string().optional(),
+  /** For comments from guest share links: the guest link ID, written by the server. */
+  guestLinkId: z.string().optional(),
   about: z.string().max(160).default('General'),
   pomId: z.string().optional(),
   text: z.string().max(2000),

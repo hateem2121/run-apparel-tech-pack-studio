@@ -1289,6 +1289,10 @@ const AuditActionSchema = z.enum([
   'workspace.care_symbol_pack_saved',
   'workspace.care_symbol_source_changed',
   'workspace.care_symbol_pack_deleted',
+  'factory.sharing_updated',
+  'factory.invitation_created',
+  'guest_link.created',
+  'guest_link.revoked',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 

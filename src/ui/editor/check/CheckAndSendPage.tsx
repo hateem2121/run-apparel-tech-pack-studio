@@ -476,10 +476,11 @@ export function CheckAndSendPage({
         />
       )}
 
-      {/* 1b. Factory Workspace Sharing (Staff & Admin only) */}
-      {(activeActor.role === 'staff' || activeActor.role === 'admin') && (
+      {/* 1b. Factory Workspace Sharing (Brand teams, Staff & Admin) */}
+      {activeActor.role !== 'factory' && (
         <FactorySharingPanel
           project={project}
+          activeActor={activeActor}
           hasSubmittedSnapshot={submissions.length > 0}
           onSharedUpdated={onFactorySharingUpdated}
           onStatusMessage={onStatusMessage}

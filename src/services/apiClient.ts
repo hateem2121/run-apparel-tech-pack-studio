@@ -86,6 +86,9 @@ import type {
   CreateProjectInput,
   CreateTemplateDraftInput,
   DevOutboxEmailRecord,
+  FactoryWorkspaceSummary,
+  GuestShareInspectResult,
+  GuestShareLinkSummary,
   InstantiateProjectFromTemplateInput,
   InvitationRecord,
   ProjectListEntry,
@@ -574,7 +577,26 @@ export const techPackApiClient = {
   },
 
   listFactoryWorkspaces() {
-    return apiRequest<{ workspaces: Array<{ id: string; name: string }> }>('/api/v1/auth/factory-workspaces');
+    return apiRequest<{ workspaces: FactoryWorkspaceSummary[] }>('/api/v1/auth/factory-workspaces');
+  },
+
+  createBrandFactoryInvitation(input: {
+    email: string;
+    factoryName?: string;
+    factoryOrganizationId?: string;
+    projectId?: string;
+    expiresInHours?: number;
+  }) {
+    return apiRequest<{
+      invitation: InvitationRecord;
+      factoryWorkspace: FactoryWorkspaceSummary;
+      inviteUrl: string;
+      sharedWithFactoryOrganizationIds?: string[];
+      previewInvitationToken?: string;
+    }>('/api/v1/team/factory-invitations', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
   },
 
   setProjectFactorySharing(projectId: string, organizationIds: string[]) {
@@ -585,6 +607,76 @@ export const techPackApiClient = {
         body: JSON.stringify({ organizationIds }),
       },
     );
+  },
+
+  listProjectGuestLinks(projectId: string) {
+    return apiRequest<{ links: GuestShareLinkSummary[] }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/guest-links`,
+    );
+  },
+
+  createProjectGuestLink(
+    projectId: string,
+    input: {
+      label: string;
+      expiresInDays?: number;
+      passcode?: string;
+      allowComments?: boolean;
+    },
+  ) {
+    return apiRequest<{
+      link: GuestShareLinkSummary;
+      rawToken: string;
+      shareUrl: string;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/guest-links`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  },
+
+  revokeProjectGuestLink(projectId: string, linkId: string) {
+    return apiRequest<{ link: GuestShareLinkSummary; revoked: boolean }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/guest-links/${encodeURIComponent(linkId)}`,
+      {
+        method: 'DELETE',
+      },
+    );
+  },
+
+  inspectGuestShareLink(token: string, passcode?: string) {
+    const headers: Record<string, string> = {};
+    if (passcode && passcode.trim().length > 0) {
+      headers['x-guest-passcode'] = passcode.trim();
+    }
+    return apiRequest<GuestShareInspectResult>(`/api/v1/guest-links/${encodeURIComponent(token)}`, {
+      headers,
+    });
+  },
+
+  addGuestLinkComment(
+    token: string,
+    input: {
+      passcode?: string;
+      authorName: string;
+      companyName?: string;
+      about?: string;
+      text: string;
+    },
+  ) {
+    const headers: Record<string, string> = {};
+    if (input.passcode && input.passcode.trim().length > 0) {
+      headers['x-guest-passcode'] = input.passcode.trim();
+    }
+    return apiRequest<{ comment: FactoryComment }>(`/api/v1/guest-links/${encodeURIComponent(token)}/comments`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        authorName: input.authorName,
+        companyName: input.companyName,
+        about: input.about,
+        text: input.text,
+      }),
+    });
   },
 
   addProjectFactoryComment(

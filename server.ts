@@ -253,7 +253,7 @@ export function handleApiError(res: Response, err: unknown): void {
     return;
   }
   if (err instanceof AuthorizationError) {
-    res.status(403).json({ error: err.message, code: 'FORBIDDEN' });
+    res.status(403).json({ error: err.message, code: err.code ?? 'FORBIDDEN' });
     return;
   }
   if (err instanceof RateLimitError) {
@@ -425,7 +425,11 @@ export function createTechPackExpressApp(options?: {
     limit: apiRateLimitMax,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
-    message: { error: 'Too many requests. Please wait a moment and try again.' },
+    validate: { xForwardedForHeader: false },
+    message: {
+      error: 'Too many requests. Please wait a moment and try again.',
+      code: 'RATE_LIMITED',
+    },
   });
   app.use('/api/v1', apiRateLimiter);
 
@@ -845,15 +849,8 @@ export function createTechPackExpressApp(options?: {
   app.get(
     '/api/v1/auth/factory-workspaces',
     authedRoute(async (_req, res, actor) => {
-      if (actor.role !== 'staff' && actor.role !== 'admin') {
-        throw new AuthorizationError('Only RUN APPAREL staff and administrators can browse factory workspaces.');
-      }
-      const records = await activeStore.driver
-        .prepare(
-          "SELECT id, name FROM organizations WHERE organization_type = 'factory' AND status = 'active' ORDER BY name, id",
-        )
-        .all<{ id: string; name: string }>();
-      res.json({ workspaces: records });
+      const workspaces = await activeAccountSvc.listFactoryWorkspacesForActor(actor);
+      res.json({ workspaces });
     }),
   );
 
@@ -1005,6 +1002,55 @@ export function createTechPackExpressApp(options?: {
         (req as Request & { rawBody?: Buffer }).rawBody ?? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8');
       const result = await activeBillingSvc.processWebhook(rawBody, req.header('stripe-signature'));
       res.status(200).json(result);
+    }),
+  );
+
+  // Brand-Owner Factory Partner Invitations (Provisions/Links Factory Workspace & Optional Pre-Share)
+  app.post(
+    '/api/v1/team/factory-invitations',
+    authedRoute(async (req, res, actor) => {
+      if (emailDeliveryMode === 'unavailable') {
+        res.status(503).json({
+          error: 'Invitation email is unavailable. Contact RUN APPAREL support to invite a factory partner.',
+          code: 'EMAIL_UNAVAILABLE',
+        });
+        return;
+      }
+      const { email, factoryName, factoryOrganizationId, projectId, role, expiresInHours } = req.body ?? {};
+      const trimmedProjectId = projectId !== undefined && projectId !== null ? String(projectId).trim() : '';
+      let existingProjectSharedIds: string[] | undefined;
+      if (trimmedProjectId) {
+        const project = await activeStore.getProjectById(actor, trimmedProjectId);
+        if (project.organizationId !== actor.organizationId) {
+          throw new AuthorizationError('You can only pre-share projects owned by your brand.');
+        }
+        existingProjectSharedIds = project.sharedWithFactoryOrganizationIds ?? [];
+      }
+
+      const result = await activeAccountSvc.createBrandFactoryInvitation(actor, {
+        email: String(email ?? ''),
+        factoryName: factoryName !== undefined ? String(factoryName) : undefined,
+        factoryOrganizationId: factoryOrganizationId !== undefined ? String(factoryOrganizationId) : undefined,
+        role: role !== undefined ? String(role) : undefined,
+        expiresInHours: expiresInHours !== undefined ? Number(expiresInHours) : undefined,
+        inviteBaseUrl: env.PUBLIC_APP_URL || env.APP_BASE_URL,
+      });
+
+      let sharedWithFactoryOrganizationIds: string[] | undefined;
+      if (trimmedProjectId && existingProjectSharedIds !== undefined) {
+        sharedWithFactoryOrganizationIds = await activeStore.setFactorySharing(actor, trimmedProjectId, [
+          ...existingProjectSharedIds,
+          result.factoryWorkspace.id,
+        ]);
+      }
+
+      res.status(201).json({
+        invitation: result.invitation,
+        factoryWorkspace: result.factoryWorkspace,
+        inviteUrl: result.inviteUrl,
+        sharedWithFactoryOrganizationIds,
+        previewInvitationToken: env.NODE_ENV !== 'production' ? result.rawToken : undefined,
+      });
     }),
   );
 
@@ -2278,6 +2324,72 @@ export function createTechPackExpressApp(options?: {
     authedRoute(async (req, res, actor) => {
       const ids = Array.isArray(req.body?.organizationIds) ? req.body.organizationIds.map(String).slice(0, 50) : [];
       res.json({ sharedWithFactoryOrganizationIds: await activeStore.setFactorySharing(actor, req.params.id, ids) });
+    }),
+  );
+
+  // Expiring Guest Share Links (Brand owners/editors, staff, admin; read-only for viewers)
+  app.get(
+    '/api/v1/projects/:id/guest-links',
+    authedRoute(async (req, res, actor) => {
+      const links = await activeStore.listProjectGuestLinks(actor, req.params.id);
+      res.json({ links });
+    }),
+  );
+
+  app.post(
+    '/api/v1/projects/:id/guest-links',
+    authedRoute(async (req, res, actor) => {
+      const { label, expiresInDays, passcode, allowComments } = req.body ?? {};
+      const requestBaseUrl =
+        env.PUBLIC_APP_URL ||
+        env.APP_BASE_URL ||
+        (req.header('host') ? `${isRequestHttps(req, env) ? 'https' : 'http'}://${req.header('host')}` : undefined);
+      const created = await activeStore.createProjectGuestLink(actor, req.params.id, {
+        label: String(label ?? ''),
+        expiresInDays: expiresInDays !== undefined ? Number(expiresInDays) : undefined,
+        passcode: passcode !== undefined ? String(passcode) : undefined,
+        allowComments: allowComments !== undefined ? Boolean(allowComments) : undefined,
+        baseUrl: requestBaseUrl,
+      });
+      res.status(201).json(created);
+    }),
+  );
+
+  app.delete(
+    '/api/v1/projects/:id/guest-links/:linkId',
+    authedRoute(async (req, res, actor) => {
+      const link = await activeStore.revokeProjectGuestLink(actor, req.params.id, req.params.linkId);
+      res.json({ link, revoked: true });
+    }),
+  );
+
+  // Token-scoped unauthenticated guest share read & comment endpoints
+  app.get(
+    '/api/v1/guest-links/:token',
+    apiRoute(async (req, res) => {
+      const passcodeHeader = req.header('x-guest-passcode');
+      if (passcodeHeader) {
+        activeAccountSvc.checkGuestLinkRateLimit(`${req.ip || 'local'}:${req.params.token.slice(0, 12)}`);
+      }
+      const result = await activeStore.inspectGuestShareLink(req.params.token, passcodeHeader ?? undefined);
+      res.json(result);
+    }),
+  );
+
+  app.post(
+    '/api/v1/guest-links/:token/comments',
+    apiRoute(async (req, res) => {
+      activeAccountSvc.checkGuestLinkRateLimit(`comment:${req.ip || 'local'}:${req.params.token.slice(0, 12)}`);
+      const passcodeHeader = req.header('x-guest-passcode');
+      const { passcode, authorName, companyName, about, text } = req.body ?? {};
+      const comment = await activeStore.addGuestLinkComment(req.params.token, {
+        passcode: passcodeHeader ?? (passcode !== undefined ? String(passcode) : undefined),
+        authorName: String(authorName ?? ''),
+        companyName: companyName !== undefined ? String(companyName) : undefined,
+        about: about !== undefined ? String(about) : undefined,
+        text: String(text ?? ''),
+      });
+      res.status(201).json({ comment });
     }),
   );
 

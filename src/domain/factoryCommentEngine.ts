@@ -125,7 +125,7 @@ export function guardFactoryCommentsOnSave(
           ...(before.mentions ? { mentions: before.mentions } : {}),
         }
       : (() => {
-          const { factoryOrganizationId: _org, replies: _replies, ...rest } = incoming;
+          const { factoryOrganizationId: _org, guestLinkId: _guestLinkId, replies: _replies, ...rest } = incoming;
           return { ...rest, source: 'reading_copy_file' as const, receivedAt: nowIso, receivedByUserId: actor.userId };
         })();
     const responseChanged = (before?.response ?? '') !== base.response;
